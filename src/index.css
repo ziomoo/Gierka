@@ -1,0 +1,56 @@
+@import "tailwindcss";
+
+@layer base {
+  html,
+  body,
+  #root {
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+    background-color: #0e1015;
+    color: #f1f3f5;
+  }
+}
+
+.font-display {
+  font-family: 'Chakra Petch', sans-serif;
+}
+
+.font-mono-tech {
+  font-family: 'JetBrains Mono', monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Hazard concrete stripes for Żelbet aesthetic */
+.zelbet-hazard-bar {
+  background: repeating-linear-gradient(
+    -45deg,
+    #f59e0b,
+    #f59e0b 10px,
+    #181a1f 10px,
+    #181a1f 20px
+  );
+}
+
+/* Custom thin industrial scrollbar for garage/hub modals */
+.zelbet-scroll::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+.zelbet-scroll::-webkit-scrollbar-track {
+  background: #171a20;
+}
+.zelbet-scroll::-webkit-scrollbar-thumb {
+  background: #3b4252;
+  border-radius: 3px;
+}
+.zelbet-scroll::-webkit-scrollbar-thumb:hover {
+  background: #f59e0b;
+}

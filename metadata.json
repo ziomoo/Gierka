@@ -1,0 +1,8 @@
+{
+  "name": "Żelbet Racing",
+  "description": "Wyścigi i drift w 3D na wielkiej płycie — 9 kultowych aut, tryb Kampanii i Sandbox, realistyczny drift, manual ze sprzęgłem i tory Żelbet.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
