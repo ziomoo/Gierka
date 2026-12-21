@@ -3,15 +3,25 @@ import { Anchor, Check, Cpu, Lock, Palette, Sliders, Wrench, X, Zap } from 'luci
 import {
   CAR_CATALOG,
   CAR_ORDER,
+  createEmptyBuild,
+  DEFAULT_GIERKOWOZ_SANDBOX,
   ENGINE_SLOT_LABELS,
   ENGINE_SWAP_CATALOG,
-  ENGINE_SWAP_ORDER,
   PAINT_SWATCHES,
+  TIRE_COMPOUND_CATALOG,
+  TIRE_COMPOUND_ORDER,
   UPGRADE_CATALOG,
+  getCompatibleEngineSwaps,
+  getMaxUpgradeLevelForCar,
 } from '../game/catalog';
 import { CAR_GAUGE_THEMES } from '../game/gaugesConfig';
 import { computeCarStats } from '../game/physics';
 import { getDiscountedPrice } from '../game/progress';
+import {
+  computeCarRating,
+  getRatingTierInfo,
+  MAX_CAR_RATING,
+} from '../game/rating';
 import {
   BuildPresetType,
   CarClass,
@@ -22,6 +32,7 @@ import {
   GameMode,
   PlayerProgress,
   SandboxGierkowozTuning,
+  TireCompoundId,
   UpgradeKey,
 } from '../game/types';
 
@@ -48,6 +59,7 @@ interface GarageModalProps {
   ) => void;
   onChangeCarColor: (carId: CarId, hex: string) => void;
   onChangeDrivetrain: (carId: CarId, preset: BuildPresetType, drivetrain: Drivetrain) => void;
+  onSelectTireCompound: (carId: CarId, preset: BuildPresetType, compound: TireCompoundId, cost: number) => void;
   onUpdateGierkowoz: (patch: Partial<SandboxGierkowozTuning>) => void;
   onClose: () => void;
 }
@@ -74,6 +86,7 @@ export const GarageModal: React.FC<GarageModalProps> = ({
   onUpgradeEnginePart,
   onChangeCarColor,
   onChangeDrivetrain,
+  onSelectTireCompound,
   onUpdateGierkowoz,
   onClose,
 }) => {
@@ -87,11 +100,16 @@ export const GarageModal: React.FC<GarageModalProps> = ({
   const isSandboxOnlyLocked = mode === 'campaign' && !!carDef.sandboxOnly;
   const activeBuild = progress.carBuilds[selectedCar][editingPreset];
   const stats = computeCarStats(selectedCar, activeBuild, mode, progress.sandboxGierkowoz, progress);
+  const selectedRating = computeCarRating(stats);
+  const selectedRatingTier = getRatingTierInfo(selectedRating);
   const buyPrice = getDiscountedPrice(carDef.price, progress);
 
   const currentSwapId: EngineSwapId = activeBuild.engineSwap || 'stock';
   const currentEngineDef = ENGINE_SWAP_CATALOG[currentSwapId] || ENGINE_SWAP_CATALOG.stock;
   const unlockedSwapsForCar = progress.unlockedEngineSwaps?.[selectedCar] || ['stock'];
+  const compatibleSwaps = getCompatibleEngineSwaps(selectedCar);
+  const maxUpgradeLvl = getMaxUpgradeLevelForCar(selectedCar);
+  const currentCompoundId: TireCompoundId = activeBuild.tireCompound || 'street';
   const currentPaintHex = progress.carColors?.[selectedCar] || '';
 
   const filteredCars = CAR_ORDER.filter((id) => classFilter === 'all' || CAR_CATALOG[id].carClass === classFilter);
@@ -104,9 +122,10 @@ export const GarageModal: React.FC<GarageModalProps> = ({
       data-testid="garage-modal"
       className="fixed inset-0 z-40 flex items-center justify-center bg-black/82 p-3 sm:p-5"
     >
-      <div className="w-full max-w-6xl h-[90vh] bg-[#15181e] border border-[#323846] rounded-xl shadow-2xl flex flex-col overflow-hidden">
+      <div className="w-full max-w-6xl h-[90vh] zelbet-panel rounded-2xl flex flex-col overflow-hidden">
+        <div className="zelbet-hazard-bar h-1 w-full shrink-0" />
         {/* Header */}
-        <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 bg-[#1b1f28] border-b border-[#2d3342]">
+        <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-3 bg-[#10141d] border-b border-white/10">
           <div className="flex items-center gap-3">
             <Wrench className="w-5 h-5 text-[#f59e0b]" />
             <div>
@@ -115,7 +134,7 @@ export const GarageModal: React.FC<GarageModalProps> = ({
                 {isFreeMode ? 'DOSTĘP WOLNY (0 PLN)' : 'KAMPANIA'}
               </h2>
               <p className="text-xs text-[#94a3b8]">
-                Osobne Buildy Wyścig/Drift, swapy silników, Barka 6x6 na wodę i 23 realistycznie wystrojone pojazdy.
+                Osobne Buildy Wyścig/Drift, mieszanki opon, swapy dedykowane do auta i {CAR_ORDER.length} realistycznych pojazdów.
               </p>
             </div>
           </div>
@@ -139,17 +158,17 @@ export const GarageModal: React.FC<GarageModalProps> = ({
         {/* Body 2-column */}
         <div className="flex-1 grid grid-cols-1 lg:grid-cols-12 min-h-0">
           {/* Left: Class Filter + Car List */}
-          <div className="lg:col-span-4 border-r border-[#2d3342] flex flex-col min-h-0 bg-[#12151a]">
-            <div className="p-2.5 border-b border-[#262c38] flex flex-wrap gap-1">
+          <div className="lg:col-span-4 border-r border-white/10 flex flex-col min-h-0 bg-[#0b0e15]">
+            <div className="p-2.5 border-b border-white/8 flex flex-wrap gap-1 bg-[#0e121a]">
               {CLASS_FILTERS.map((cf) => (
                 <button
                   key={cf.id}
                   type="button"
                   onClick={() => setClassFilter(cf.id)}
-                  className={`px-2 py-1 rounded text-[10px] font-display font-bold uppercase cursor-pointer ${
+                  className={`px-2.5 py-1 rounded-md text-[10px] font-display font-bold uppercase tracking-wider cursor-pointer transition-colors ${
                     classFilter === cf.id
                       ? 'bg-[#f59e0b] text-[#0b0e14]'
-                      : 'bg-[#1b202a] text-[#94a3b8] hover:text-white'
+                      : 'bg-[#171d29] text-[#94a3b8] hover:text-white border border-white/6'
                   }`}
                 >
                   {cf.label}
@@ -157,7 +176,7 @@ export const GarageModal: React.FC<GarageModalProps> = ({
               ))}
             </div>
 
-            <div className="flex-1 overflow-y-auto zelbet-scroll p-3 space-y-2">
+            <div className="flex-1 overflow-y-auto zelbet-scroll p-3 space-y-1.5">
               {filteredCars.map((id) => {
                 const c = CAR_CATALOG[id];
                 const lockedSandbox = mode === 'campaign' && !!c.sandboxOnly;
@@ -173,10 +192,8 @@ export const GarageModal: React.FC<GarageModalProps> = ({
                     data-testid={`garage-car-${id}`}
                     disabled={lockedSandbox}
                     onClick={() => onSelectCar(id)}
-                    className={`w-full text-left p-3 rounded-lg border cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
-                      selected
-                        ? 'bg-[#212632] border-[#f59e0b]'
-                        : 'bg-[#171a21] border-[#262c38] hover:border-[#4b5563]'
+                    className={`w-full text-left p-2.5 rounded-xl cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
+                      selected ? 'zelbet-card-active' : 'zelbet-card'
                     }`}
                   >
                     <div className="flex items-center justify-between gap-2">
@@ -201,7 +218,29 @@ export const GarageModal: React.FC<GarageModalProps> = ({
                         </span>
                       )}
                     </div>
-                    <div className="mt-1 text-[11px] text-[#94a3b8] flex items-center gap-2.5 flex-wrap">
+                    <div className="mt-1 text-[11px] text-[#94a3b8] flex items-center gap-2 flex-wrap">
+                      {(() => {
+                        const rVal = computeCarRating(
+                          computeCarStats(
+                            id,
+                            createEmptyBuild(c.defaultDrivetrain),
+                            'campaign',
+                            DEFAULT_GIERKOWOZ_SANDBOX,
+                          ),
+                        );
+                        const rTier = getRatingTierInfo(rVal);
+                        return (
+                          <span
+                            className="px-1.5 py-0.5 rounded font-mono-tech text-[10px] font-bold text-[#0b0e14]"
+                            style={{
+                              backgroundColor: rTier.color,
+                              boxShadow: rTier.code === 'Z' ? '0 0 10px rgba(232,121,249,0.65)' : undefined,
+                            }}
+                          >
+                            {rTier.code} {rVal}
+                          </span>
+                        );
+                      })()}
                       <span>{c.baseHp} KM</span>
                       <span>{c.baseTorqueNm} Nm</span>
                       <span>{c.defaultDrivetrain}</span>
@@ -240,16 +279,39 @@ export const GarageModal: React.FC<GarageModalProps> = ({
                 <h3 className="font-display text-2xl font-bold text-white">{carDef.name}</h3>
                 <p className="text-xs text-[#cbd5e1] mt-1">{carDef.tagline}</p>
               </div>
-              {!isOwned && !isSandboxOnlyLocked && (
-                <button
-                  type="button"
-                  disabled={progress.cash < buyPrice}
-                  onClick={() => onBuyCar(selectedCar)}
-                  className="px-5 py-2.5 rounded-lg bg-[#22c55e] hover:bg-[#4ade80] disabled:bg-[#2a303d] disabled:text-[#64748b] text-[#0f172a] font-display font-bold text-sm uppercase tracking-wider cursor-pointer disabled:cursor-not-allowed"
+              <div className="flex items-center gap-3">
+                <div
+                  data-testid="garage-selected-rating"
+                  className="flex items-center gap-2 bg-[#12161f] border border-white/12 rounded-xl px-3 py-2"
                 >
-                  Kup Auto · {buyPrice.toLocaleString('pl-PL')} PLN
-                </button>
-              )}
+                  <span
+                    className="w-7 h-7 rounded inline-flex items-center justify-center font-display font-bold text-sm text-[#0b0e14]"
+                    style={{
+                      backgroundColor: selectedRatingTier.color,
+                      boxShadow: selectedRatingTier.code === 'Z' ? '0 0 14px rgba(232,121,249,0.7)' : undefined,
+                    }}
+                  >
+                    {selectedRatingTier.code}
+                  </span>
+                  <div>
+                    <div className="text-[9px] uppercase tracking-wider text-[#94a3b8]">Ocena</div>
+                    <div className="font-mono-tech text-base font-bold text-white leading-none tabular-nums">
+                      {selectedRating}
+                      <span className="text-[10px] text-[#64748b] font-normal">/{MAX_CAR_RATING}</span>
+                    </div>
+                  </div>
+                </div>
+                {!isOwned && !isSandboxOnlyLocked && (
+                  <button
+                    type="button"
+                    disabled={progress.cash < buyPrice}
+                    onClick={() => onBuyCar(selectedCar)}
+                    className="px-5 py-2.5 rounded-lg bg-[#22c55e] hover:bg-[#4ade80] disabled:bg-[#2a303d] disabled:text-[#64748b] text-[#0f172a] font-display font-bold text-sm uppercase tracking-wider cursor-pointer disabled:cursor-not-allowed"
+                  >
+                    Kup Auto · {buyPrice.toLocaleString('pl-PL')} PLN
+                  </button>
+                )}
+              </div>
             </div>
 
             {isOwned && (
@@ -296,7 +358,12 @@ export const GarageModal: React.FC<GarageModalProps> = ({
                   <span className="text-[#64748b]">({CAR_GAUGE_THEMES[selectedCar].eraTag})</span>
                 </span>
                 <span className="font-mono-tech text-[#cbd5e1]">
-                  Redline: <strong className="text-[#f59e0b]">{stats.redlineRpm} RPM</strong> · Koła: {stats.wheelCount}x
+                  {stats.isElectric ? (
+                    <>Moc EV: <strong className="text-[#22d3ee]">{stats.maxPowerKw ?? Math.round(stats.horsepower * 0.7457)} kW</strong></>
+                  ) : (
+                    <>Redline: <strong className="text-[#f59e0b]">{stats.redlineRpm} RPM</strong></>
+                  )}{' '}
+                  · Koła: {stats.wheelCount}x · Opony: <strong className="text-[#38bdf8]">{stats.tireCompoundName ?? 'Drogowe'}</strong>
                 </span>
               </div>
               <div className="grid grid-cols-2 sm:grid-cols-6 gap-2.5">
@@ -515,7 +582,7 @@ export const GarageModal: React.FC<GarageModalProps> = ({
                       </div>
 
                       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
-                        {ENGINE_SWAP_ORDER.map((swapId) => {
+                        {compatibleSwaps.map((swapId) => {
                           const eng = ENGINE_SWAP_CATALOG[swapId];
                           const isEquipped = currentSwapId === swapId;
                           const isUnlocked =
@@ -654,15 +721,71 @@ export const GarageModal: React.FC<GarageModalProps> = ({
                       </div>
                     </div>
 
+                    {/* Tire Compound Selector */}
+                    <div className="bg-[#181c24] border border-[#38bdf8]/40 rounded-xl p-4 space-y-3" data-testid="garage-tire-compounds">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <h4 className="font-display font-bold text-sm uppercase tracking-wider text-white">
+                          Mieszanka Opon (Oddzielnie od Ulepszeń Przyczepności!)
+                        </h4>
+                        <span className="text-[11px] font-mono-tech text-[#38bdf8]">
+                          Założone: {TIRE_COMPOUND_CATALOG[currentCompoundId].name}
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                        {TIRE_COMPOUND_ORDER.map((compId) => {
+                          const comp = TIRE_COMPOUND_CATALOG[compId];
+                          const equipped = currentCompoundId === compId;
+                          const price = isFreeMode ? 0 : getDiscountedPrice(comp.price, progress);
+                          const canAfford = equipped || progress.cash >= price;
+                          return (
+                            <button
+                              key={compId}
+                              type="button"
+                              data-testid={`tire-compound-${compId}`}
+                              disabled={!equipped && !canAfford}
+                              onClick={() => !equipped && onSelectTireCompound(selectedCar, editingPreset, compId, price)}
+                              className={`text-left p-2.5 rounded-lg border transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
+                                equipped
+                                  ? 'bg-[#132231] border-[#38bdf8]'
+                                  : 'bg-[#12161e] border-white/10 hover:border-white/25'
+                              }`}
+                            >
+                              <div className="flex items-center justify-between gap-1.5">
+                                <span
+                                  className="text-[9.5px] font-mono-tech font-bold uppercase px-1.5 py-0.5 rounded text-[#0b0e14]"
+                                  style={{ backgroundColor: comp.badgeColor }}
+                                >
+                                  {comp.shortName}
+                                </span>
+                                <span className={`text-[10px] font-mono-tech font-bold ${equipped ? 'text-[#4ade80]' : 'text-[#fbbf24]'}`}>
+                                  {equipped ? 'Założone' : price === 0 ? 'Gratis' : `${price.toLocaleString('pl-PL')} PLN`}
+                                </span>
+                              </div>
+                              <div className="font-display text-xs font-bold text-white mt-1.5">{comp.name}</div>
+                              <div className="text-[10px] font-mono-tech text-[#94a3b8] mt-0.5">
+                                Lat x{comp.lateralMult.toFixed(2)} · Long x{comp.longMult.toFixed(2)}
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
                     <div className="space-y-2.5">
-                      <h4 className="font-display font-bold text-sm uppercase tracking-wider text-white">
-                        Podwozie, Opony, Aerodynamika i Nitro
-                      </h4>
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <h4 className="font-display font-bold text-sm uppercase tracking-wider text-white">
+                          Podwozie, Opony (do +67%), Aerodynamika i Nitro
+                        </h4>
+                        <span className="text-[11px] font-mono-tech text-[#38bdf8]">
+                          Limit dla tego auta: <strong className="text-white">Poz. {maxUpgradeLvl} / 5</strong>
+                        </span>
+                      </div>
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                         {UPGRADE_CATALOG.map((cat) => {
-                          const curLevel = activeBuild.upgrades[cat.key] ?? 0;
+                          const rawLevel = activeBuild.upgrades[cat.key] ?? 0;
+                          const curLevel = Math.min(maxUpgradeLvl, rawLevel);
                           const currentTier = cat.tiers[curLevel];
-                          const nextTier = cat.tiers[curLevel + 1];
+                          const nextTier = curLevel < maxUpgradeLvl ? cat.tiers[curLevel + 1] : undefined;
                           const nextCost = nextTier
                             ? isFreeMode
                               ? 0
@@ -677,8 +800,8 @@ export const GarageModal: React.FC<GarageModalProps> = ({
                               <div>
                                 <div className="flex items-center justify-between gap-2">
                                   <span className="font-display font-bold text-sm text-white">{cat.label}</span>
-                                  <span className="text-[11px] font-mono-tech font-bold text-[#38bdf8]">
-                                    Poz. {curLevel} / 3
+                                  <span className="text-[11px] font-mono-tech font-bold text-[#38bdf8] whitespace-nowrap shrink-0">
+                                    Poz. {curLevel} / {maxUpgradeLvl}
                                   </span>
                                 </div>
                                 <div className="text-xs text-[#4ade80] mt-1 font-medium">{currentTier?.name}</div>
@@ -693,6 +816,7 @@ export const GarageModal: React.FC<GarageModalProps> = ({
                                     </div>
                                     <button
                                       type="button"
+                                      data-testid={`upgrade-${cat.key}-btn`}
                                       disabled={!isFreeMode && progress.cash < nextCost}
                                       onClick={() =>
                                         onUpgradePart(selectedCar, editingPreset, cat.key, curLevel + 1, nextCost)
@@ -705,7 +829,7 @@ export const GarageModal: React.FC<GarageModalProps> = ({
                                 ) : (
                                   <div className="flex items-center gap-1.5 text-xs font-bold text-[#4ade80]">
                                     <Check className="w-4 h-4" />
-                                    Maksymalny poziom
+                                    {maxUpgradeLvl < 5 ? `Max dla tego auta (${maxUpgradeLvl}/5)` : 'Maksymalny poziom'}
                                   </div>
                                 )}
                               </div>

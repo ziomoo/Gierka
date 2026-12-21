@@ -4,6 +4,7 @@ import {
   createInitialProgress,
   DEFAULT_GIERKOWOZ_SANDBOX,
   TRACK_CATALOG,
+  TRACK_UNLOCK_LEVELS,
 } from './catalog';
 import { normalizeSettings } from './settings';
 import {
@@ -52,12 +53,15 @@ export function computeRaceReward(
   position: number,
   eliminated: boolean,
   progress: PlayerProgress,
+  ratingMultiplier = 1,
 ): { cash: number; xp: number; won: boolean } {
   const track = TRACK_CATALOG[trackId];
   const baseByPos = [12000, 8000, 5500, 3800, 2600, 1800, 1200, 750];
   const rawCash = eliminated ? 400 : (baseByPos[Math.min(7, Math.max(0, position - 1))] ?? 750);
   const diffMult = 1 + (difficulty - 1) * 0.36;
-  const cash = Math.round(rawCash * track.rewardMultiplier * diffMult * getCashMultiplier(progress, false));
+  const cash = Math.round(
+    rawCash * track.rewardMultiplier * diffMult * getCashMultiplier(progress, false) * Math.max(0.25, ratingMultiplier),
+  );
 
   const rawXp = eliminated ? 60 : Math.max(90, (9 - position) * 95);
   const xp = Math.round(rawXp * track.rewardMultiplier * diffMult * getXpMultiplier(progress));
@@ -82,11 +86,12 @@ export function computeBossDuelReward(
   won: boolean,
   firstTimeWin: boolean,
   progress: PlayerProgress,
+  ratingMultiplier = 1,
 ): { cash: number; xp: number } {
   const baseCash = won ? (firstTimeWin ? 35000 : 22000) : 1800;
   const baseXp = won ? (firstTimeWin ? 1400 : 850) : 180;
   return {
-    cash: Math.round(baseCash * getCashMultiplier(progress, false)),
+    cash: Math.round(baseCash * getCashMultiplier(progress, false) * Math.max(0.25, ratingMultiplier)),
     xp: Math.round(baseXp * getXpMultiplier(progress)),
   };
 }
@@ -128,6 +133,15 @@ export function getEligibleCarsForMode(mode: GameMode): CarId[] {
   return (Object.keys(CAR_CATALOG) as CarId[]).filter(
     (id) => mode === 'sandbox' || !CAR_CATALOG[id].sandboxOnly,
   );
+}
+
+export function getTrackUnlockLevel(trackId: TrackId): number {
+  return TRACK_UNLOCK_LEVELS[trackId] ?? 1;
+}
+
+export function isTrackUnlockedForMode(trackId: TrackId, playerLevel: number, mode: GameMode): boolean {
+  if (mode === 'sandbox' || mode === 'training' || mode === 'drift_tutorial') return true;
+  return playerLevel >= getTrackUnlockLevel(trackId);
 }
 
 export function recordTrackLeaderboardResult(
@@ -185,6 +199,7 @@ export function normalizeProgress(parsed?: Partial<PlayerProgress> | null): Play
               ...(parsed.carBuilds[id].race?.engineParts ?? {}),
             },
             upgrades: { ...defaultBuilds[id].race.upgrades, ...(parsed.carBuilds[id].race?.upgrades ?? {}) },
+            tireCompound: parsed.carBuilds[id].race?.tireCompound ?? defaultBuilds[id].race.tireCompound ?? 'street',
           },
           drift: {
             drivetrain: parsed.carBuilds[id].drift?.drivetrain ?? defaultBuilds[id].drift.drivetrain,
@@ -194,6 +209,7 @@ export function normalizeProgress(parsed?: Partial<PlayerProgress> | null): Play
               ...(parsed.carBuilds[id].drift?.engineParts ?? {}),
             },
             upgrades: { ...defaultBuilds[id].drift.upgrades, ...(parsed.carBuilds[id].drift?.upgrades ?? {}) },
+            tireCompound: parsed.carBuilds[id].drift?.tireCompound ?? defaultBuilds[id].drift.tireCompound ?? 'street',
           },
         };
       }

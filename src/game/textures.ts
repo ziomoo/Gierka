@@ -2,18 +2,35 @@ import * as THREE from 'three';
 
 export interface ProceduralTexturePack {
   asphaltMap: THREE.CanvasTexture;
+  asphaltBumpMap: THREE.CanvasTexture;
   zelbetDeckMap: THREE.CanvasTexture;
   parkingMap: THREE.CanvasTexture;
   concreteWallMap: THREE.CanvasTexture;
+  concreteBumpMap: THREE.CanvasTexture;
   startLineMap: THREE.CanvasTexture;
   shadowDiscMap: THREE.CanvasTexture;
+  lightPoolMap: THREE.CanvasTexture;
   terrainGrassMap: THREE.CanvasTexture;
+  terrainGrassBumpMap: THREE.CanvasTexture;
   terrainSandMap: THREE.CanvasTexture;
   terrainUrbanMap: THREE.CanvasTexture;
   waterMap: THREE.CanvasTexture;
   brakeBoardMap: THREE.CanvasTexture;
   chevronSignMap: THREE.CanvasTexture;
+  highwaySignMap: THREE.CanvasTexture;
   dispose: () => void;
+}
+
+// Deterministic fast PRNG so procedural textures look sharp and consistent every reload
+function mulberry32(seed: number) {
+  let a = seed >>> 0;
+  return () => {
+    a |= 0;
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
 }
 
 export function createProceduralTextures(renderer: THREE.WebGLRenderer): ProceduralTexturePack {
@@ -29,65 +46,145 @@ export function createProceduralTextures(renderer: THREE.WebGLRenderer): Procedu
     return tex;
   };
 
-  // 1. Standard Asphalt Road Texture (with rubbered racing grooves, aggregate grain, tar seams & crisp lines)
+  const configureLinearTex = (canvas: HTMLCanvasElement, repeatX = 1, repeatY = 1) => {
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.NoColorSpace;
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.repeat.set(repeatX, repeatY);
+    tex.anisotropy = maxAniso;
+    return tex;
+  };
+
+  // 1. High-detail Asphalt Road Albedo + Linear Bump Map
+  const randA = mulberry32(101);
   const asphaltCanvas = document.createElement('canvas');
   asphaltCanvas.width = 512;
   asphaltCanvas.height = 512;
   const actx = asphaltCanvas.getContext('2d')!;
-  actx.fillStyle = '#252930';
+  actx.fillStyle = '#2a2f38';
   actx.fillRect(0, 0, 512, 512);
-  actx.fillStyle = 'rgba(11, 13, 18, 0.48)';
-  actx.fillRect(76, 0, 108, 512);
-  actx.fillRect(328, 0, 108, 512);
-  actx.fillStyle = 'rgba(64, 72, 86, 0.28)';
-  actx.fillRect(0, 0, 36, 512);
-  actx.fillRect(476, 0, 36, 512);
-  for (let i = 0; i < 8200; i++) {
-    const x = Math.random() * 512;
-    const y = Math.random() * 512;
-    const v = 28 + Math.floor(Math.random() * 42);
-    actx.fillStyle = `rgb(${v},${v + 2},${v + 5})`;
-    actx.fillRect(x, y, 2, 2);
+
+  // Subtle dusty shoulder edges & rubberized twin racing lanes
+  const edgeGradL = actx.createLinearGradient(0, 0, 68, 0);
+  edgeGradL.addColorStop(0, 'rgba(110, 102, 86, 0.32)');
+  edgeGradL.addColorStop(1, 'rgba(42, 47, 56, 0)');
+  actx.fillStyle = edgeGradL;
+  actx.fillRect(0, 0, 68, 512);
+
+  const edgeGradR = actx.createLinearGradient(444, 0, 512, 0);
+  edgeGradR.addColorStop(0, 'rgba(42, 47, 56, 0)');
+  edgeGradR.addColorStop(1, 'rgba(110, 102, 86, 0.32)');
+  actx.fillStyle = edgeGradR;
+  actx.fillRect(444, 0, 68, 512);
+
+  // Smooth darkened rubber grooves
+  for (const laneCenter of [126, 386]) {
+    const lg = actx.createLinearGradient(laneCenter - 66, 0, laneCenter + 66, 0);
+    lg.addColorStop(0, 'rgba(10, 12, 16, 0)');
+    lg.addColorStop(0.5, 'rgba(10, 12, 16, 0.48)');
+    lg.addColorStop(1, 'rgba(10, 12, 16, 0)');
+    actx.fillStyle = lg;
+    actx.fillRect(laneCenter - 66, 0, 132, 512);
   }
-  actx.strokeStyle = 'rgba(12, 14, 18, 0.68)';
+
+  // Subtle center oil/wear shadow
+  const cg = actx.createLinearGradient(210, 0, 302, 0);
+  cg.addColorStop(0, 'rgba(12, 14, 18, 0)');
+  cg.addColorStop(0.5, 'rgba(12, 14, 18, 0.24)');
+  cg.addColorStop(1, 'rgba(12, 14, 18, 0)');
+  actx.fillStyle = cg;
+  actx.fillRect(210, 0, 92, 512);
+
+  // Multi-scale mineral aggregate grain
+  for (let i = 0; i < 12000; i++) {
+    const x = randA() * 512;
+    const y = randA() * 512;
+    const sz = randA() > 0.85 ? 3 : 2;
+    const v = 30 + Math.floor(randA() * 48);
+    actx.fillStyle = `rgb(${v},${v + 2},${v + 5})`;
+    actx.fillRect(x, y, sz, sz);
+  }
+
+  // Tar-sealed transverse joints & hairline patches
+  actx.strokeStyle = 'rgba(12, 14, 18, 0.72)';
   actx.lineWidth = 2;
-  for (let s = 0; s < 512; s += 128) {
+  for (let s = 32; s < 512; s += 128) {
     actx.beginPath();
-    actx.moveTo(22, s);
-    actx.lineTo(490, s + 6);
+    actx.moveTo(18, s);
+    actx.bezierCurveTo(170, s + (randA() - 0.5) * 10, 340, s + (randA() - 0.5) * 10, 494, s + 2);
     actx.stroke();
   }
+  // Longitudinal repair seam
+  actx.strokeStyle = 'rgba(16, 18, 24, 0.55)';
   actx.beginPath();
-  actx.moveTo(132, 0);
-  actx.lineTo(136, 512);
-  actx.moveTo(378, 0);
-  actx.lineTo(374, 512);
+  actx.moveTo(148, 0);
+  actx.lineTo(152, 512);
+  actx.moveTo(364, 0);
+  actx.lineTo(360, 512);
   actx.stroke();
-  actx.fillStyle = '#f1f5f9';
+
+  // Crisp worn white edge markings & Polish center dashed line
+  actx.fillStyle = '#e8edf3';
   actx.fillRect(14, 0, 9, 512);
   actx.fillRect(489, 0, 9, 512);
-  actx.fillStyle = '#e2e8f0';
-  actx.fillRect(252, 24, 8, 198);
-  actx.fillRect(252, 280, 8, 198);
+  actx.fillStyle = '#dde5ee';
+  actx.fillRect(252, 22, 8, 186);
+  actx.fillRect(252, 278, 8, 186);
 
-  // 2. Wielka Płyta Żelbet Concrete Deck Texture
+  // Subtle weathered tire scuff dashes across road lines
+  actx.fillStyle = 'rgba(20, 22, 28, 0.22)';
+  for (let i = 0; i < 40; i++) {
+    actx.fillRect(12 + randA() * 14, randA() * 512, 4, 14);
+    actx.fillRect(486 + randA() * 14, randA() * 512, 4, 14);
+  }
+
+  // Asphalt Bump Map (linear grayscale)
+  const randAB = mulberry32(102);
+  const asphaltBumpCanvas = document.createElement('canvas');
+  asphaltBumpCanvas.width = 256;
+  asphaltBumpCanvas.height = 256;
+  const abctx = asphaltBumpCanvas.getContext('2d')!;
+  abctx.fillStyle = '#808080';
+  abctx.fillRect(0, 0, 256, 256);
+  for (let i = 0; i < 9500; i++) {
+    const v = 90 + Math.floor(randAB() * 90);
+    abctx.fillStyle = `rgb(${v},${v},${v})`;
+    abctx.fillRect(randAB() * 256, randAB() * 256, 2, 2);
+  }
+  abctx.strokeStyle = '#383838';
+  abctx.lineWidth = 2;
+  for (let s = 16; s < 256; s += 64) {
+    abctx.beginPath();
+    abctx.moveTo(0, s);
+    abctx.lineTo(256, s + 2);
+    abctx.stroke();
+  }
+
+  // 2. Wielka Płyta Żelbet Concrete Deck Texture (slabs, anchors, rebar wear & hazard stripes)
+  const randZ = mulberry32(202);
   const zelbetCanvas = document.createElement('canvas');
   zelbetCanvas.width = 512;
   zelbetCanvas.height = 512;
   const zctx = zelbetCanvas.getContext('2d')!;
-  zctx.fillStyle = '#686f78';
+  zctx.fillStyle = '#6f7782';
   zctx.fillRect(0, 0, 512, 512);
-  for (let i = 0; i < 6200; i++) {
-    const x = Math.random() * 512;
-    const y = Math.random() * 512;
-    const v = 80 + Math.floor(Math.random() * 48);
-    zctx.fillStyle = `rgb(${v},${v + 1},${v + 4})`;
-    zctx.fillRect(x, y, 3, 3);
+  for (let i = 0; i < 7500; i++) {
+    const v = 86 + Math.floor(randZ() * 52);
+    zctx.fillStyle = `rgb(${v},${v + 2},${v + 5})`;
+    zctx.fillRect(randZ() * 512, randZ() * 512, 3, 3);
   }
-  zctx.fillStyle = 'rgba(20, 22, 26, 0.24)';
-  zctx.fillRect(92, 0, 74, 512);
-  zctx.fillRect(346, 0, 74, 512);
-  zctx.strokeStyle = '#333840';
+  // Soft oil/tire darkening
+  for (const laneCenter of [128, 384]) {
+    const lg = zctx.createLinearGradient(laneCenter - 55, 0, laneCenter + 55, 0);
+    lg.addColorStop(0, 'rgba(20, 22, 26, 0)');
+    lg.addColorStop(0.5, 'rgba(20, 22, 26, 0.28)');
+    lg.addColorStop(1, 'rgba(20, 22, 26, 0)');
+    zctx.fillStyle = lg;
+    zctx.fillRect(laneCenter - 55, 0, 110, 512);
+  }
+  // Precast slab joints
+  zctx.strokeStyle = '#2e333c';
   zctx.lineWidth = 4;
   zctx.strokeRect(24, 2, 464, 254);
   zctx.strokeRect(24, 256, 464, 254);
@@ -95,37 +192,51 @@ export function createProceduralTextures(renderer: THREE.WebGLRenderer): Procedu
   zctx.moveTo(256, 0);
   zctx.lineTo(256, 512);
   zctx.stroke();
-  zctx.fillStyle = '#30353c';
+  // Crane lifting eye sockets
+  zctx.fillStyle = '#262b32';
   for (const px of [64, 212, 300, 448]) {
     for (const py of [48, 208, 304, 464]) {
-      zctx.fillRect(px, py, 9, 9);
+      zctx.fillRect(px, py, 10, 10);
+      zctx.fillStyle = '#8b94a0';
+      zctx.fillRect(px + 1, py + 1, 8, 2);
+      zctx.fillStyle = '#262b32';
     }
   }
+  // Amber/obsidian construction edge hazard strip
   for (let y = 0; y < 512; y += 32) {
     zctx.fillStyle = (y / 32) % 2 === 0 ? '#f59e0b' : '#181a1f';
     zctx.fillRect(0, y, 22, 32);
     zctx.fillRect(490, y, 22, 32);
   }
+  // Subtle center warning arrows painted on slab
+  zctx.fillStyle = 'rgba(245, 158, 11, 0.25)';
+  zctx.fillRect(253, 30, 6, 160);
+  zctx.fillRect(253, 290, 6, 160);
 
-  // 3. Parking Drift Asphalt
+  // 3. Parking Drift Asphalt (donut rubber arcs, bay markings & subtle surface cracks)
+  const randP = mulberry32(303);
   const parkCanvas = document.createElement('canvas');
   parkCanvas.width = 512;
   parkCanvas.height = 512;
   const pctx = parkCanvas.getContext('2d')!;
-  pctx.fillStyle = '#252930';
+  pctx.fillStyle = '#262b33';
   pctx.fillRect(0, 0, 512, 512);
-  for (let i = 0; i < 4200; i++) {
-    const x = Math.random() * 512;
-    const y = Math.random() * 512;
-    const v = 30 + Math.floor(Math.random() * 26);
-    pctx.fillStyle = `rgb(${v},${v + 2},${v + 4})`;
-    pctx.fillRect(x, y, 2, 2);
+  for (let i = 0; i < 6500; i++) {
+    const v = 30 + Math.floor(randP() * 34);
+    pctx.fillStyle = `rgb(${v},${v + 2},${v + 5})`;
+    pctx.fillRect(randP() * 512, randP() * 512, 2, 2);
   }
-  pctx.strokeStyle = 'rgba(10, 12, 16, 0.35)';
-  pctx.lineWidth = 10;
+  // Layered tire drift arcs
+  pctx.strokeStyle = 'rgba(10, 12, 16, 0.42)';
+  pctx.lineWidth = 8;
   pctx.beginPath();
-  pctx.arc(165, 256, 70, 0, Math.PI * 1.4);
+  pctx.arc(170, 240, 76, 0, Math.PI * 1.45);
   pctx.stroke();
+  pctx.lineWidth = 5;
+  pctx.beginPath();
+  pctx.arc(345, 160, 62, Math.PI * 0.4, Math.PI * 1.6);
+  pctx.stroke();
+  // Crisp yellow bay lines & amber clipping center stripe
   pctx.fillStyle = '#eab308';
   for (let y = 0; y < 512; y += 128) {
     pctx.fillRect(8, y, 56, 5);
@@ -134,182 +245,330 @@ export function createProceduralTextures(renderer: THREE.WebGLRenderer): Procedu
   pctx.fillStyle = '#f97316';
   pctx.fillRect(253, 0, 6, 512);
 
-  // 4. Concrete Wielka Płyta Building Facade
+  // 4. Concrete Wielka Płyta Building Facade (balconies, varied windows, weathering gradients)
+  const randW = mulberry32(404);
   const wallCanvas = document.createElement('canvas');
-  wallCanvas.width = 256;
-  wallCanvas.height = 256;
+  wallCanvas.width = 512;
+  wallCanvas.height = 512;
   const wctx = wallCanvas.getContext('2d')!;
-  wctx.fillStyle = '#6f757e';
-  wctx.fillRect(0, 0, 256, 256);
-  wctx.strokeStyle = '#474c54';
+  wctx.fillStyle = '#737a85';
+  wctx.fillRect(0, 0, 512, 512);
+  // Subtle vertical grime streaks
+  for (let i = 0; i < 64; i++) {
+    const gx = randW() * 512;
+    const gg = wctx.createLinearGradient(0, 0, 0, 512);
+    gg.addColorStop(0, 'rgba(30, 34, 42, 0.22)');
+    gg.addColorStop(0.5, 'rgba(30, 34, 42, 0.04)');
+    gg.addColorStop(1, 'rgba(20, 24, 30, 0.28)');
+    wctx.fillStyle = gg;
+    wctx.fillRect(gx, 0, 6 + randW() * 14, 512);
+  }
+  wctx.strokeStyle = '#3f4550';
   wctx.lineWidth = 3;
-  for (let y = 0; y < 256; y += 64) {
-    for (let x = 0; x < 256; x += 64) {
+  for (let y = 0; y < 512; y += 64) {
+    for (let x = 0; x < 512; x += 64) {
       wctx.strokeRect(x, y, 64, 64);
-      wctx.fillStyle = Math.random() > 0.35 ? '#1f2937' : '#f3c669';
-      wctx.fillRect(x + 16, y + 16, 32, 28);
+      // Window recess frame
+      wctx.fillStyle = '#2b313c';
+      wctx.fillRect(x + 12, y + 12, 40, 34);
+      // Varied interior lighting: warm tungsten, cool TV glow, dark curtain
+      const roll = randW();
+      if (roll > 0.72) {
+        wctx.fillStyle = '#f3c669';
+      } else if (roll > 0.58) {
+        wctx.fillStyle = '#93c5fd';
+      } else if (roll > 0.45) {
+        wctx.fillStyle = '#cbd5e1';
+      } else {
+        wctx.fillStyle = '#18212e';
+      }
+      wctx.fillRect(x + 15, y + 15, 34, 28);
+      // Window mullions
+      wctx.fillStyle = '#2b313c';
+      wctx.fillRect(x + 31, y + 15, 2, 28);
+      // Balcony ledge below half the windows
+      if ((x / 64 + y / 64) % 2 === 0) {
+        wctx.fillStyle = '#525965';
+        wctx.fillRect(x + 8, y + 46, 48, 8);
+        wctx.fillStyle = '#333a45';
+        wctx.fillRect(x + 8, y + 46, 48, 2);
+      }
     }
   }
 
-  // 5. Checkered Start/Finish Line
+  // Concrete Linear Bump Map
+  const randCB = mulberry32(405);
+  const concBumpCanvas = document.createElement('canvas');
+  concBumpCanvas.width = 256;
+  concBumpCanvas.height = 256;
+  const cbctx = concBumpCanvas.getContext('2d')!;
+  cbctx.fillStyle = '#808080';
+  cbctx.fillRect(0, 0, 256, 256);
+  for (let i = 0; i < 6500; i++) {
+    const v = 95 + Math.floor(randCB() * 70);
+    cbctx.fillStyle = `rgb(${v},${v},${v})`;
+    cbctx.fillRect(randCB() * 256, randCB() * 256, 3, 3);
+  }
+  cbctx.strokeStyle = '#303030';
+  cbctx.lineWidth = 3;
+  for (let y = 0; y < 256; y += 64) {
+    cbctx.strokeRect(0, y, 256, 64);
+  }
+
+  // 5. Checkered Start/Finish Line with crisp amber trim
   const startCanvas = document.createElement('canvas');
-  startCanvas.width = 256;
-  startCanvas.height = 64;
+  startCanvas.width = 512;
+  startCanvas.height = 96;
   const sctx = startCanvas.getContext('2d')!;
   for (let y = 0; y < 4; y++) {
-    for (let x = 0; x < 16; x++) {
-      sctx.fillStyle = (x + y) % 2 === 0 ? '#f8fafc' : '#111827';
-      sctx.fillRect(x * 16, y * 16, 16, 16);
+    for (let x = 0; x < 24; x++) {
+      sctx.fillStyle = (x + y) % 2 === 0 ? '#f8fafc' : '#0f172a';
+      sctx.fillRect((x * 512) / 24, 12 + y * 18, 512 / 24 + 1, 18);
     }
   }
+  sctx.fillStyle = '#f59e0b';
+  sctx.fillRect(0, 0, 512, 8);
+  sctx.fillRect(0, 88, 512, 8);
 
   // 6. Soft Radial Contact Shadow Disc
   const shCanvas = document.createElement('canvas');
   shCanvas.width = 128;
   shCanvas.height = 128;
   const shctx = shCanvas.getContext('2d')!;
-  const grad = shctx.createRadialGradient(64, 64, 12, 64, 64, 62);
-  grad.addColorStop(0, 'rgba(0,0,0,0.72)');
-  grad.addColorStop(0.6, 'rgba(0,0,0,0.32)');
+  const grad = shctx.createRadialGradient(64, 64, 10, 64, 64, 62);
+  grad.addColorStop(0, 'rgba(0,0,0,0.78)');
+  grad.addColorStop(0.55, 'rgba(0,0,0,0.36)');
   grad.addColorStop(1, 'rgba(0,0,0,0)');
   shctx.fillStyle = grad;
   shctx.fillRect(0, 0, 128, 128);
 
-  // 7. Tiled Grass / Alpine Turf Terrain Texture
+  // 6b. Soft Warm Radial Light Pool (for streetlamps & parking floodlights)
+  const lpCanvas = document.createElement('canvas');
+  lpCanvas.width = 128;
+  lpCanvas.height = 128;
+  const lpctx = lpCanvas.getContext('2d')!;
+  const lgrad = lpctx.createRadialGradient(64, 64, 4, 64, 64, 62);
+  lgrad.addColorStop(0, 'rgba(255, 224, 145, 0.55)');
+  lgrad.addColorStop(0.45, 'rgba(251, 191, 36, 0.22)');
+  lgrad.addColorStop(1, 'rgba(251, 191, 36, 0)');
+  lpctx.fillStyle = lgrad;
+  lpctx.fillRect(0, 0, 128, 128);
+
+  // 7. Rich Layered Grass / Alpine Meadow Texture
+  const randG = mulberry32(505);
   const grassCanvas = document.createElement('canvas');
   grassCanvas.width = 256;
   grassCanvas.height = 256;
   const gctx = grassCanvas.getContext('2d')!;
-  gctx.fillStyle = '#335430';
+  gctx.fillStyle = '#365a31';
   gctx.fillRect(0, 0, 256, 256);
-  for (let i = 0; i < 4200; i++) {
-    const x = Math.random() * 256;
-    const y = Math.random() * 256;
-    gctx.fillStyle = Math.random() > 0.5 ? '#406a3b' : '#264224';
-    gctx.fillRect(x, y, 4, 4);
+  // Broad tonal patches (clover / sunlit blades / moss)
+  for (let i = 0; i < 120; i++) {
+    gctx.fillStyle = randG() > 0.5 ? 'rgba(72, 114, 56, 0.28)' : 'rgba(34, 60, 32, 0.3)';
+    gctx.beginPath();
+    gctx.arc(randG() * 256, randG() * 256, 10 + randG() * 22, 0, Math.PI * 2);
+    gctx.fill();
   }
-  for (let i = 0; i < 240; i++) {
-    gctx.fillStyle = Math.random() > 0.5 ? '#554d38' : '#657845';
-    gctx.fillRect(Math.random() * 256, Math.random() * 256, 6, 3);
+  for (let i = 0; i < 5800; i++) {
+    const x = randG() * 256;
+    const y = randG() * 256;
+    gctx.fillStyle = randG() > 0.5 ? '#487641' : '#284624';
+    gctx.fillRect(x, y, 3, 4);
+  }
+  // Wildflower specks & dry meadow grass tufts
+  for (let i = 0; i < 260; i++) {
+    const r = randG();
+    gctx.fillStyle = r > 0.85 ? '#d9cf9b' : r > 0.45 ? '#6e8148' : '#564d36';
+    gctx.fillRect(randG() * 256, randG() * 256, r > 0.85 ? 2 : 5, 2);
   }
 
-  // 8. Tiled Baltic Sand Texture
+  // Grass Linear Bump Map
+  const randGB = mulberry32(506);
+  const grassBumpCanvas = document.createElement('canvas');
+  grassBumpCanvas.width = 128;
+  grassBumpCanvas.height = 128;
+  const gbctx = grassBumpCanvas.getContext('2d')!;
+  gbctx.fillStyle = '#808080';
+  gbctx.fillRect(0, 0, 128, 128);
+  for (let i = 0; i < 3600; i++) {
+    const v = 85 + Math.floor(randGB() * 90);
+    gbctx.fillStyle = `rgb(${v},${v},${v})`;
+    gbctx.fillRect(randGB() * 128, randGB() * 128, 2, 2);
+  }
+
+  // 8. Wind-Rippled Baltic Sand Texture
+  const randS = mulberry32(606);
   const sandCanvas = document.createElement('canvas');
   sandCanvas.width = 256;
   sandCanvas.height = 256;
   const ndctx = sandCanvas.getContext('2d')!;
-  ndctx.fillStyle = '#d4bd8a';
+  ndctx.fillStyle = '#d7c08e';
   ndctx.fillRect(0, 0, 256, 256);
-  for (let i = 0; i < 2800; i++) {
-    ndctx.fillStyle = Math.random() > 0.5 ? '#e2ce9f' : '#bba16d';
-    ndctx.fillRect(Math.random() * 256, Math.random() * 256, 5, 2);
+  for (let y = 0; y < 256; y += 16) {
+    ndctx.fillStyle = 'rgba(255, 245, 214, 0.22)';
+    ndctx.fillRect(0, y, 256, 5);
+    ndctx.fillStyle = 'rgba(154, 125, 74, 0.16)';
+    ndctx.fillRect(0, y + 6, 256, 4);
+  }
+  for (let i = 0; i < 3600; i++) {
+    ndctx.fillStyle = randS() > 0.5 ? '#e6d3a5' : '#b79d68';
+    ndctx.fillRect(randS() * 256, randS() * 256, 4, 2);
   }
 
-  // 9. Tiled Urban Concrete / Courtyard Terrain Texture
+  // 9. Tiled Urban Concrete / Courtyard Pavers Texture
+  const randU = mulberry32(707);
   const urbanCanvas = document.createElement('canvas');
   urbanCanvas.width = 256;
   urbanCanvas.height = 256;
   const uctx = urbanCanvas.getContext('2d')!;
-  uctx.fillStyle = '#353a43';
+  uctx.fillStyle = '#363c46';
   uctx.fillRect(0, 0, 256, 256);
-  uctx.strokeStyle = '#252931';
+  uctx.strokeStyle = '#232730';
   uctx.lineWidth = 2;
   for (let y = 0; y < 256; y += 32) {
     for (let x = 0; x < 256; x += 32) {
+      uctx.fillStyle = `rgb(${50 + Math.floor(randU() * 14)}, ${55 + Math.floor(randU() * 14)}, ${64 + Math.floor(randU() * 14)})`;
+      uctx.fillRect(x, y, 32, 32);
       uctx.strokeRect(x, y, 32, 32);
     }
   }
-  for (let i = 0; i < 1800; i++) {
-    const v = 42 + Math.floor(Math.random() * 28);
+  for (let i = 0; i < 2200; i++) {
+    const v = 42 + Math.floor(randU() * 34);
     uctx.fillStyle = `rgb(${v},${v + 2},${v + 6})`;
-    uctx.fillRect(Math.random() * 256, Math.random() * 256, 3, 3);
+    uctx.fillRect(randU() * 256, randU() * 256, 3, 3);
   }
 
-  // 10. Baltic Sea Water Ripples Texture
+  // 10. Layered Baltic Sea Water Texture with Caustic Shimmer
+  const randWt = mulberry32(808);
   const waterCanvas = document.createElement('canvas');
   waterCanvas.width = 256;
   waterCanvas.height = 256;
   const wtctx = waterCanvas.getContext('2d')!;
-  wtctx.fillStyle = '#0e5a7a';
+  wtctx.fillStyle = '#0c5675';
   wtctx.fillRect(0, 0, 256, 256);
-  for (let i = 0; i < 820; i++) {
-    wtctx.fillStyle = Math.random() > 0.35 ? '#167599' : '#4ab5d8';
-    wtctx.fillRect(Math.random() * 256, Math.random() * 256, 18, 2);
+  for (let i = 0; i < 160; i++) {
+    wtctx.fillStyle = randWt() > 0.45 ? 'rgba(18, 126, 160, 0.25)' : 'rgba(6, 62, 88, 0.25)';
+    wtctx.beginPath();
+    wtctx.ellipse(randWt() * 256, randWt() * 256, 24 + randWt() * 26, 6 + randWt() * 8, 0, 0, Math.PI * 2);
+    wtctx.fill();
+  }
+  for (let i = 0; i < 950; i++) {
+    wtctx.fillStyle = randWt() > 0.35 ? 'rgba(34, 146, 180, 0.55)' : 'rgba(130, 214, 240, 0.52)';
+    wtctx.fillRect(randWt() * 256, randWt() * 256, 12 + randWt() * 14, 2);
   }
 
   // 11. Braking Distance Marker Board (100m Motorsport Board)
   const bbCanvas = document.createElement('canvas');
-  bbCanvas.width = 128;
-  bbCanvas.height = 96;
+  bbCanvas.width = 160;
+  bbCanvas.height = 104;
   const bctx = bbCanvas.getContext('2d')!;
   bctx.fillStyle = '#f8fafc';
-  bctx.fillRect(0, 0, 128, 96);
+  bctx.fillRect(0, 0, 160, 104);
   bctx.strokeStyle = '#dc2626';
-  bctx.lineWidth = 8;
-  bctx.strokeRect(4, 4, 120, 88);
+  bctx.lineWidth = 10;
+  bctx.strokeRect(5, 5, 150, 94);
   bctx.fillStyle = '#0f172a';
-  bctx.font = 'bold 46px sans-serif';
+  bctx.font = 'bold 48px sans-serif';
   bctx.textAlign = 'center';
   bctx.textBaseline = 'middle';
-  bctx.fillText('100m', 64, 50);
+  bctx.fillText('100m', 80, 54);
 
   // 12. Polish U-1a / Motorsport Corner Chevron Sign
   const chCanvas = document.createElement('canvas');
-  chCanvas.width = 128;
-  chCanvas.height = 96;
+  chCanvas.width = 160;
+  chCanvas.height = 104;
   const chctx = chCanvas.getContext('2d')!;
-  chctx.fillStyle = '#18181b';
-  chctx.fillRect(0, 0, 128, 96);
+  chctx.fillStyle = '#111318';
+  chctx.fillRect(0, 0, 160, 104);
   chctx.strokeStyle = '#f59e0b';
-  chctx.lineWidth = 14;
+  chctx.lineWidth = 16;
   chctx.beginPath();
-  chctx.moveTo(28, 18);
-  chctx.lineTo(68, 48);
-  chctx.lineTo(28, 78);
-  chctx.moveTo(64, 18);
-  chctx.lineTo(104, 48);
-  chctx.lineTo(64, 78);
+  chctx.moveTo(30, 18);
+  chctx.lineTo(78, 52);
+  chctx.lineTo(30, 86);
+  chctx.moveTo(78, 18);
+  chctx.lineTo(126, 52);
+  chctx.lineTo(78, 86);
   chctx.stroke();
 
+  // 13. Polish A4 Green Motorway Overhead Gantry Sign
+  const hwCanvas = document.createElement('canvas');
+  hwCanvas.width = 512;
+  hwCanvas.height = 128;
+  const hctx = hwCanvas.getContext('2d')!;
+  hctx.fillStyle = '#15803d';
+  hctx.fillRect(0, 0, 512, 128);
+  hctx.strokeStyle = '#f8fafc';
+  hctx.lineWidth = 8;
+  hctx.strokeRect(6, 6, 500, 116);
+  hctx.fillStyle = '#dc2626';
+  hctx.fillRect(28, 28, 92, 46);
+  hctx.fillStyle = '#ffffff';
+  hctx.font = 'bold 30px sans-serif';
+  hctx.textAlign = 'center';
+  hctx.textBaseline = 'middle';
+  hctx.fillText('A4', 74, 52);
+  hctx.font = 'bold 40px sans-serif';
+  hctx.textAlign = 'left';
+  hctx.fillText('WROCŁAW', 142, 54);
+  hctx.font = 'bold 24px sans-serif';
+  hctx.fillStyle = '#e2e8f0';
+  hctx.fillText('↓   KATOWICE / KRAKÓW   ↓', 142, 96);
+
   const asphaltMap = configureColorTex(asphaltCanvas, 1, 1);
+  const asphaltBumpMap = configureLinearTex(asphaltBumpCanvas, 2, 2);
   const zelbetDeckMap = configureColorTex(zelbetCanvas, 1, 1);
   const parkingMap = configureColorTex(parkCanvas, 1, 1);
-  const concreteWallMap = configureColorTex(wallCanvas, 2, 6);
+  const concreteWallMap = configureColorTex(wallCanvas, 2, 4);
+  const concreteBumpMap = configureLinearTex(concBumpCanvas, 2, 4);
   const startLineMap = configureColorTex(startCanvas, 1, 1);
   const shadowDiscMap = new THREE.CanvasTexture(shCanvas);
+  const lightPoolMap = new THREE.CanvasTexture(lpCanvas);
   const terrainGrassMap = configureColorTex(grassCanvas, 34, 34);
+  const terrainGrassBumpMap = configureLinearTex(grassBumpCanvas, 34, 34);
   const terrainSandMap = configureColorTex(sandCanvas, 28, 28);
   const terrainUrbanMap = configureColorTex(urbanCanvas, 36, 36);
   const waterMap = configureColorTex(waterCanvas, 30, 30);
   const brakeBoardMap = configureColorTex(bbCanvas, 1, 1);
   const chevronSignMap = configureColorTex(chCanvas, 1, 1);
+  const highwaySignMap = configureColorTex(hwCanvas, 1, 1);
 
   return {
     asphaltMap,
+    asphaltBumpMap,
     zelbetDeckMap,
     parkingMap,
     concreteWallMap,
+    concreteBumpMap,
     startLineMap,
     shadowDiscMap,
+    lightPoolMap,
     terrainGrassMap,
+    terrainGrassBumpMap,
     terrainSandMap,
     terrainUrbanMap,
     waterMap,
     brakeBoardMap,
     chevronSignMap,
+    highwaySignMap,
     dispose: () => {
       asphaltMap.dispose();
+      asphaltBumpMap.dispose();
       zelbetDeckMap.dispose();
       parkingMap.dispose();
       concreteWallMap.dispose();
+      concreteBumpMap.dispose();
       startLineMap.dispose();
       shadowDiscMap.dispose();
+      lightPoolMap.dispose();
       terrainGrassMap.dispose();
+      terrainGrassBumpMap.dispose();
       terrainSandMap.dispose();
       terrainUrbanMap.dispose();
       waterMap.dispose();
       brakeBoardMap.dispose();
       chevronSignMap.dispose();
+      highwaySignMap.dispose();
     },
   };
 }

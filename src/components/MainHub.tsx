@@ -7,15 +7,18 @@ import {
   Crown,
   Flame,
   GraduationCap,
+  Lock,
   Play,
   Settings,
   ShieldAlert,
   Swords,
   Trophy,
+  Users,
   Wrench,
 } from 'lucide-react';
 import {
   CAR_CATALOG,
+  CAR_ORDER,
   DRIFT_TRACK_IDS,
   GIEREK_BOSS_PORTRAIT,
   MAX_DIFFICULTY,
@@ -24,13 +27,71 @@ import {
 } from '../game/catalog';
 import { CAR_GAUGE_THEMES } from '../game/gaugesConfig';
 import { computeCarStats, DRIFT_ACADEMY_DRILLS } from '../game/physics';
-import { getAutoPresetForEvent, xpRequiredForLevel } from '../game/progress';
+import {
+  getAutoPresetForEvent,
+  getTrackUnlockLevel,
+  isTrackUnlockedForMode,
+  xpRequiredForLevel,
+} from '../game/progress';
+import {
+  computeCarRating,
+  computeRatingPayoutMultiplier,
+  estimateAverageRivalRatingForDifficulty,
+  getRatingTierInfo,
+  MAX_CAR_RATING,
+} from '../game/rating';
 import { formatKeyCode } from '../game/settings';
 import { DriftDrillId, EventType, GameMode, PlayerProgress, TrackId } from '../game/types';
 
 export type HubTab = EventType | 'boss';
 
 const BOSS_ARENA_TRACKS: TrackId[] = ['nowa_huta_loop', 'katowice_spodek', 'zelbet_master'];
+
+const TrackPreviewSvg: React.FC<{ points: Array<{ x: number; z: number }>; active: boolean; accent?: string }> = ({
+  points,
+  active,
+  accent = '#f59e0b',
+}) => {
+  if (!points || points.length < 3) return null;
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minZ = Infinity;
+  let maxZ = -Infinity;
+  for (const p of points) {
+    if (p.x < minX) minX = p.x;
+    if (p.x > maxX) maxX = p.x;
+    if (p.z < minZ) minZ = p.z;
+    if (p.z > maxZ) maxZ = p.z;
+  }
+  const w = Math.max(1, maxX - minX);
+  const h = Math.max(1, maxZ - minZ);
+  const pad = 6;
+  const view = 48;
+  const scale = (view - pad * 2) / Math.max(w, h);
+  const ox = (view - w * scale) * 0.5;
+  const oz = (view - h * scale) * 0.5;
+  const pts = points.map((p) => `${(ox + (p.x - minX) * scale).toFixed(1)},${(oz + (p.z - minZ) * scale).toFixed(1)}`).join(' ');
+  const sx = ox + (points[0].x - minX) * scale;
+  const sz = oz + (points[0].z - minZ) * scale;
+
+  return (
+    <svg
+      viewBox={`0 0 ${view} ${view}`}
+      className="w-11 h-11 shrink-0 rounded-lg bg-[#0b0f16] border border-white/8"
+      aria-hidden="true"
+    >
+      <polygon
+        points={pts}
+        fill="none"
+        stroke={active ? accent : '#475569'}
+        strokeWidth={active ? 2.8 : 2.1}
+        strokeLinejoin="round"
+        strokeLinecap="round"
+      />
+      <circle cx={sx} cy={sz} r={active ? 2.8 : 2.1} fill={active ? '#f8fafc' : '#94a3b8'} />
+    </svg>
+  );
+};
 
 interface MainHubProps {
   mode: GameMode;
@@ -49,6 +110,7 @@ interface MainHubProps {
   onOpenTutorial: () => void;
   onOpenSettings: () => void;
   onOpenLeaderboards: () => void;
+  onOpenMultiplayer: () => void;
   onLaunchRun: () => void;
   onLaunchBossDuel: () => void;
   onEditNickname: (nick: string) => void;
@@ -71,6 +133,7 @@ export const MainHub: React.FC<MainHubProps> = ({
   onOpenTutorial,
   onOpenSettings,
   onOpenLeaderboards,
+  onOpenMultiplayer,
   onLaunchRun,
   onLaunchBossDuel,
   onEditNickname,
@@ -84,22 +147,36 @@ export const MainHub: React.FC<MainHubProps> = ({
   const currentCar = CAR_CATALOG[progress.selectedCar];
   const build = progress.carBuilds[progress.selectedCar][autoPreset];
   const stats = computeCarStats(progress.selectedCar, build, mode, progress.sandboxGierkowoz, progress);
+  const playerRating = computeCarRating(stats);
+  const ratingTier = getRatingTierInfo(playerRating);
+  const estRivalRating = isBossTab
+    ? 4400
+    : estimateAverageRivalRatingForDifficulty(difficulty);
+  const payoutPreview = computeRatingPayoutMultiplier(playerRating, estRivalRating);
   const reqXp = xpRequiredForLevel(progress.level);
   const beatenLvl = progress.campaignProgress[selectedTrack] || 0;
+  const selectedUnlockLvl = getTrackUnlockLevel(selectedTrack);
+  const selectedTrackUnlocked = isDriftAcademy || isTrackUnlockedForMode(selectedTrack, progress.level, mode);
   const keys = progress.settings.keyBindings;
 
   return (
     <div className="fixed inset-0 z-30 flex flex-col justify-between gap-2.5 p-2.5 sm:p-5 overflow-y-auto lg:overflow-hidden pointer-events-auto lg:pointer-events-none zelbet-scroll">
       {/* Top Paddock Command Bar */}
-      <header className="pointer-events-auto flex flex-wrap items-center justify-between gap-2 sm:gap-3 bg-[#0b0e14]/94 border border-white/12 rounded-xl px-3 sm:px-5 py-2 sm:py-3 shadow-[0_16px_40px_rgba(0,0,0,0.55)] shrink-0">
+      <header className="pointer-events-auto flex flex-wrap lg:flex-nowrap items-center justify-between gap-1.5 sm:gap-2 zelbet-panel rounded-xl px-2.5 sm:px-3.5 py-1.5 sm:py-2 shrink-0 min-w-0">
         {/* Left: Brand Lockup & Driver Name */}
-        <div className="flex items-center gap-3">
-          <div className="font-display text-lg sm:text-xl font-bold tracking-wider text-white">
-            ŻELBET <span className="text-[#f59e0b]">RACING</span>
+        <div className="flex items-center gap-2 shrink-0 min-w-0">
+          <div className="flex items-center gap-1.5 whitespace-nowrap shrink-0">
+            <svg viewBox="0 0 28 24" className="w-5 h-4 sm:w-6 sm:h-5 shrink-0" aria-hidden="true">
+              <polygon points="1,12 10,1 18,1 9,12 18,23 10,23" fill="#f59e0b" />
+              <polygon points="12,12 19,4 26,4 19,12 26,20 19,20" fill="#38bdf8" opacity="0.9" />
+            </svg>
+            <span className="font-display italic text-sm sm:text-base font-bold tracking-[0.05em] text-white">
+              ETERNITE <span className="text-[#f59e0b]">RACING</span>
+            </span>
           </div>
           <div className="h-4 w-px bg-white/12 hidden sm:block" />
-          <div className="flex items-center gap-2">
-            <label htmlFor="hub-nick" className="text-[11px] font-medium uppercase tracking-[0.12em] text-[#94a3b8] hidden md:inline">
+          <div className="flex items-center gap-1.5">
+            <label htmlFor="hub-nick" className="text-[10px] font-medium uppercase tracking-[0.1em] text-[#94a3b8] hidden 2xl:inline whitespace-nowrap">
               Kierowca
             </label>
             <input
@@ -108,18 +185,18 @@ export const MainHub: React.FC<MainHubProps> = ({
               maxLength={18}
               value={progress.nickname}
               onChange={(e) => onEditNickname(e.target.value)}
-              className="w-28 sm:w-32 bg-[#131720] border border-white/12 focus:border-[#f59e0b] rounded-md px-2.5 py-1 text-xs font-semibold text-white outline-none transition-colors"
+              className="w-20 sm:w-24 bg-[#0b1019] border border-white/12 focus:border-[#f59e0b] rounded-md px-2 py-1 text-[11px] font-semibold text-white outline-none transition-colors"
             />
           </div>
         </div>
 
         {/* Center: 4 Modes Selector */}
-        <div className="flex flex-wrap items-center gap-1 bg-[#131720] p-1 rounded-lg border border-white/10">
+        <div className="flex flex-wrap lg:flex-nowrap items-center gap-0.5 zelbet-surface-inset p-0.5 sm:p-1 rounded-lg shrink-0">
           <button
             type="button"
             data-testid="mode-campaign"
             onClick={() => onChangeMode('campaign')}
-            className={`px-3 py-1.5 rounded-md font-display font-bold text-xs uppercase tracking-wider cursor-pointer transition-colors ${
+            className={`px-2 py-1 rounded-md font-display font-bold text-[10.5px] uppercase tracking-wide whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
               mode === 'campaign' ? 'bg-[#f59e0b] text-[#0b0e14]' : 'text-[#94a3b8] hover:text-white'
             }`}
           >
@@ -129,7 +206,7 @@ export const MainHub: React.FC<MainHubProps> = ({
             type="button"
             data-testid="mode-sandbox"
             onClick={() => onChangeMode('sandbox')}
-            className={`px-3 py-1.5 rounded-md font-display font-bold text-xs uppercase tracking-wider cursor-pointer transition-colors ${
+            className={`px-2 py-1 rounded-md font-display font-bold text-[10.5px] uppercase tracking-wide whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
               mode === 'sandbox' ? 'bg-[#38bdf8] text-[#0b0e14]' : 'text-[#94a3b8] hover:text-white'
             }`}
           >
@@ -139,7 +216,7 @@ export const MainHub: React.FC<MainHubProps> = ({
             type="button"
             data-testid="mode-training"
             onClick={() => onChangeMode('training')}
-            className={`px-3 py-1.5 rounded-md font-display font-bold text-xs uppercase tracking-wider cursor-pointer transition-colors ${
+            className={`px-2 py-1 rounded-md font-display font-bold text-[10.5px] uppercase tracking-wide whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
               mode === 'training' ? 'bg-[#22c55e] text-[#0b0e14]' : 'text-[#94a3b8] hover:text-white'
             }`}
           >
@@ -149,7 +226,7 @@ export const MainHub: React.FC<MainHubProps> = ({
             type="button"
             data-testid="mode-drift-tutorial"
             onClick={() => onChangeMode('drift_tutorial')}
-            className={`px-3 py-1.5 rounded-md font-display font-bold text-xs uppercase tracking-wider cursor-pointer transition-colors ${
+            className={`px-2 py-1 rounded-md font-display font-bold text-[10.5px] uppercase tracking-wide whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
               mode === 'drift_tutorial' ? 'bg-[#a78bfa] text-[#0b0e14]' : 'text-[#94a3b8] hover:text-white'
             }`}
           >
@@ -158,34 +235,36 @@ export const MainHub: React.FC<MainHubProps> = ({
         </div>
 
         {/* Right: Career Telemetry + Leaderboards + Tutorial + Settings */}
-        <div className="flex flex-wrap items-center gap-2 sm:gap-3">
+        <div className="flex flex-wrap lg:flex-nowrap items-center gap-1.5 shrink-0">
           {mode === 'campaign' ? (
-            <div className="flex items-center gap-2.5 text-xs">
-              <span className="font-mono-tech font-bold text-sm text-[#4ade80] tabular-nums">
+            <div className="flex items-center gap-1.5 text-[11px] whitespace-nowrap">
+              <span className="font-mono-tech font-bold text-xs text-[#4ade80] tabular-nums">
                 {progress.cash.toLocaleString('pl-PL')} PLN
               </span>
               <span className="text-white/20 hidden sm:inline">·</span>
               <button
                 type="button"
                 onClick={onOpenXpPerks}
-                className="flex items-center gap-1.5 text-[#e2e8f0] hover:text-[#fbbf24] font-semibold cursor-pointer transition-colors"
+                className="flex items-center gap-1 text-[#e2e8f0] hover:text-[#fbbf24] font-semibold cursor-pointer transition-colors"
+                title="Poziom i ulepszenia XP"
               >
                 <Award className="w-3.5 h-3.5 text-[#f59e0b]" />
                 <span className="tabular-nums">
-                  Poz. {progress.level} ({progress.xp}/{reqXp})
+                  Poz. {progress.level}
+                  <span className="hidden 2xl:inline"> ({progress.xp}/{reqXp})</span>
                 </span>
                 {progress.skillPoints > 0 && (
-                  <span className="ml-1 text-[#f59e0b] font-bold">+{progress.skillPoints} PKT</span>
+                  <span className="text-[#f59e0b] font-bold">+{progress.skillPoints}</span>
                 )}
               </button>
             </div>
           ) : (
-            <div className="text-[11px] font-semibold uppercase tracking-[0.12em] text-[#38bdf8] hidden xl:block">
+            <div className="text-[10px] font-semibold uppercase tracking-[0.1em] text-[#38bdf8] hidden 2xl:block whitespace-nowrap">
               {mode === 'training'
-                ? 'Linia Wyścigowa + Duch'
+                ? 'Linia + Duch'
                 : mode === 'drift_tutorial'
-                  ? '4 Ćwiczenia na Placu'
-                  : 'Pełny Gierkowóz 10K KM'}
+                  ? '4 Ćwiczenia'
+                  : 'Gierkowóz 10K'}
             </div>
           )}
 
@@ -193,9 +272,21 @@ export const MainHub: React.FC<MainHubProps> = ({
 
           <button
             type="button"
+            data-testid="hub-multiplayer-btn"
+            onClick={onOpenMultiplayer}
+            className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#112432] hover:bg-[#183347] border border-[#38bdf8]/55 text-[11px] font-display font-bold uppercase tracking-wide text-[#7dd3fc] whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+            title="Tryb Multiplayer Online"
+          >
+            <Users className="w-3.5 h-3.5" />
+            <span>Multiplayer</span>
+          </button>
+
+          <button
+            type="button"
             data-testid="hub-leaderboards-btn"
             onClick={onOpenLeaderboards}
-            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#141923] hover:bg-[#1e2533] border border-white/12 text-xs font-semibold text-[#e2e8f0] cursor-pointer transition-colors"
+            className="zelbet-btn-ghost flex items-center gap-1 px-2 py-1.5 rounded-lg text-[11px] font-semibold text-[#e2e8f0] whitespace-nowrap shrink-0 cursor-pointer"
+            title="Rekordy"
           >
             <Trophy className="w-3.5 h-3.5 text-[#f59e0b]" />
             <span className="hidden sm:inline">Rekordy</span>
@@ -204,17 +295,18 @@ export const MainHub: React.FC<MainHubProps> = ({
           <button
             type="button"
             onClick={onOpenTutorial}
-            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#141923] hover:bg-[#1e2533] border border-white/12 text-xs font-semibold text-[#e2e8f0] cursor-pointer transition-colors"
+            className="zelbet-btn-ghost flex items-center gap-1 px-2 py-1.5 rounded-lg text-[11px] font-semibold text-[#e2e8f0] whitespace-nowrap shrink-0 cursor-pointer"
+            title="Poradnik Marka Wocha"
           >
-            <GraduationCap className="w-3.5 h-3.5 text-[#f59e0b]" />
-            <span className="hidden md:inline">Marek Woch</span>
+            <GraduationCap className="w-3.5 h-3.5 text-[#38bdf8]" />
+            <span className="hidden 2xl:inline">Marek Woch</span>
           </button>
 
           <button
             type="button"
             data-testid="hub-settings-btn"
             onClick={onOpenSettings}
-            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#141923] hover:bg-[#1e2533] border border-[#f59e0b]/45 text-xs font-semibold text-[#fbbf24] cursor-pointer transition-colors"
+            className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#171e2d] hover:bg-[#222c42] border border-[#f59e0b]/45 text-[11px] font-semibold text-[#fbbf24] whitespace-nowrap shrink-0 cursor-pointer transition-colors"
           >
             <Settings className="w-3.5 h-3.5" />
             <span>Ustawienia</span>
@@ -225,7 +317,9 @@ export const MainHub: React.FC<MainHubProps> = ({
       {/* Middle Showcase Split */}
       <div className="grid grid-cols-1 md:grid-cols-12 gap-3 lg:gap-4 my-auto py-1 sm:py-2 items-start lg:items-end shrink-0">
         {/* Left Panel */}
-        <section className="pointer-events-auto md:col-span-6 lg:col-span-5 bg-[#0b0e14]/94 border border-white/12 rounded-2xl p-3.5 sm:p-4 shadow-[0_20px_50px_rgba(0,0,0,0.6)] max-h-[60vh] lg:max-h-[64vh] flex flex-col">
+        <section className="pointer-events-auto md:col-span-6 lg:col-span-5 zelbet-panel rounded-2xl overflow-hidden max-h-[60vh] lg:max-h-[64vh] flex flex-col">
+          <div className="zelbet-hazard-bar h-0.5 w-full shrink-0" />
+          <div className="p-3.5 sm:p-4 flex flex-col min-h-0 flex-1">
           {isDriftAcademy ? (
             <div className="space-y-3 overflow-y-auto zelbet-scroll pr-1">
               <div className="bg-[#151324] border border-[#a78bfa]/45 rounded-xl p-3.5">
@@ -375,22 +469,34 @@ export const MainHub: React.FC<MainHubProps> = ({
                       {BOSS_ARENA_TRACKS.map((tId) => {
                         const t = TRACK_CATALOG[tId];
                         const isSel = selectedTrack === tId;
+                        const unlockLvl = getTrackUnlockLevel(tId);
+                        const unlocked = isTrackUnlockedForMode(tId, progress.level, mode);
                         return (
                           <button
                             key={tId}
                             type="button"
                             onClick={() => onSelectTrack(tId)}
-                            className={`w-full text-left px-3 py-2.5 rounded-xl border cursor-pointer transition-colors ${
+                            className={`w-full flex items-center gap-3 text-left px-3 py-2 rounded-xl cursor-pointer transition-colors ${
                               isSel
-                                ? 'bg-[#221619] border-[#f59e0b]/80'
-                                : 'bg-[#12161f]/70 border-white/8 hover:border-white/20'
-                            }`}
+                                ? 'bg-[#221619] border border-[#ef4444]/80'
+                                : 'zelbet-card'
+                            } ${!unlocked ? 'opacity-65' : ''}`}
                           >
-                            <div className="flex items-center justify-between">
-                              <span className="font-display font-bold text-sm text-white">{t.name}</span>
-                              <span className="text-[11px] font-mono-tech text-[#f59e0b] tabular-nums">{t.lengthLabel}</span>
+                            <TrackPreviewSvg points={t.controlPoints} active={isSel} accent={unlocked ? '#ef4444' : '#64748b'} />
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="font-display font-bold text-sm text-white truncate flex items-center gap-1.5">
+                                  {!unlocked && <Lock className="w-3.5 h-3.5 text-[#f59e0b] shrink-0" />}
+                                  {t.name}
+                                </span>
+                                <span className="text-[11px] font-mono-tech text-[#f59e0b] shrink-0 tabular-nums">
+                                  {unlocked ? t.lengthLabel : `Poz. ${unlockLvl}`}
+                                </span>
+                              </div>
+                              <p className="text-[11px] text-[#94a3b8] mt-0.5 line-clamp-1">
+                                {unlocked ? t.subtitle : `Odblokuj w Kampanii na Poziomie ${unlockLvl} XP`}
+                              </p>
                             </div>
-                            <p className="text-[11px] text-[#94a3b8] mt-0.5 line-clamp-1">{t.subtitle}</p>
                           </button>
                         );
                       })}
@@ -411,45 +517,73 @@ export const MainHub: React.FC<MainHubProps> = ({
                   {trackIds.map((tId, idx) => {
                     const t = TRACK_CATALOG[tId];
                     const isSel = selectedTrack === tId;
+                    const unlockLvl = getTrackUnlockLevel(tId);
+                    const unlocked = isTrackUnlockedForMode(tId, progress.level, mode);
                     const bestTime = progress.bestLapTimes?.[tId];
+                    const progCount = progress.campaignProgress[tId] || 0;
+                    const accentCol = t.eventType === 'drift' ? '#38bdf8' : '#f59e0b';
                     const best =
                       t.eventType === 'race'
                         ? isTraining
                           ? `Rekord: ${typeof bestTime === 'number' ? `${bestTime.toFixed(2)}s` : 'Brak'} · Duch: ${progress.ghostRuns?.[tId] ? 'Gotowy' : 'Po 1. przejeździe'}`
-                          : `Ukończono ${progress.campaignProgress[tId] || 0}/${MAX_DIFFICULTY}`
+                          : `Ukończono ${progCount}/${MAX_DIFFICULTY}`
                         : `Rekord ${(progress.bestDriftScores[tId] || 0).toLocaleString('pl-PL')} pkt`;
 
                     return (
                       <button
                         key={tId}
                         type="button"
+                        data-testid={`track-card-${tId}`}
                         onClick={() => onSelectTrack(tId)}
-                        className={`w-full text-left px-3.5 py-2.5 rounded-xl border transition-colors cursor-pointer ${
-                          isSel
-                            ? 'bg-[#171d29] border-[#f59e0b]/85'
-                            : 'bg-[#11151d]/75 border-white/8 hover:border-white/20'
-                        }`}
+                        className={`w-full flex items-center gap-3 text-left px-3 py-2 rounded-xl cursor-pointer ${
+                          isSel ? 'zelbet-card-active' : 'zelbet-card'
+                        } ${!unlocked ? 'opacity-65' : ''}`}
                       >
-                        <div className="flex items-baseline justify-between gap-2">
-                          <div className="flex items-baseline gap-2 min-w-0">
-                            <span className="font-mono-tech text-[11px] font-bold text-[#f59e0b]">0{idx + 1}</span>
-                            <span className="font-display font-bold text-sm text-white truncate">{t.name}</span>
-                          </div>
-                          <span className="text-[11px] font-mono-tech text-[#94a3b8] shrink-0 tabular-nums">{t.lengthLabel}</span>
-                        </div>
-                        <p className="text-[11px] text-[#94a3b8] mt-0.5 line-clamp-1">{t.subtitle}</p>
-                        <div className="mt-1 flex items-center gap-2 text-[10px] font-medium tracking-wide text-[#cbd5e1]">
-                          <span className="text-[#4ade80]">x{t.rewardMultiplier.toFixed(1)} nagród</span>
-                          <span className="text-white/20">·</span>
-                          <span>{best}</span>
-                          {t.isElevatedZelbet && (
-                            <>
-                              <span className="text-white/20">·</span>
-                              <span className="inline-flex items-center gap-1 text-[#f87171]">
-                                <ShieldAlert className="w-3 h-3" />
-                                Bez barier
+                        <TrackPreviewSvg points={t.controlPoints} active={isSel} accent={unlocked ? accentCol : '#64748b'} />
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-baseline justify-between gap-2">
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              <span className="font-mono-tech text-[11px] font-bold" style={{ color: unlocked ? accentCol : '#64748b' }}>
+                                0{idx + 1}
                               </span>
-                            </>
+                              {!unlocked && <Lock className="w-3.5 h-3.5 text-[#f59e0b] shrink-0" />}
+                              <span className="font-display font-bold text-sm text-white truncate">{t.name}</span>
+                            </div>
+                            <span
+                              className={`text-[10.5px] font-mono-tech shrink-0 tabular-nums ${
+                                unlocked ? 'text-[#94a3b8]' : 'text-[#fbbf24] font-bold'
+                              }`}
+                            >
+                              {unlocked ? t.lengthLabel : `Poz. ${unlockLvl}`}
+                            </span>
+                          </div>
+                          <p className="text-[11px] text-[#94a3b8] mt-0.5 line-clamp-1">
+                            {unlocked ? t.subtitle : `Odblokuj: Poz. ${unlockLvl} XP (Twój poz. ${progress.level})`}
+                          </p>
+                          <div className="mt-1 flex items-center gap-2 text-[10px] font-medium tracking-wide text-[#cbd5e1]">
+                            <span className="text-[#4ade80] tabular-nums">x{t.rewardMultiplier.toFixed(1)} nagród</span>
+                            <span className="text-white/20">·</span>
+                            <span className="truncate">{unlocked ? best : `Wymagany Poz. ${unlockLvl}`}</span>
+                            {t.isElevatedZelbet && (
+                              <>
+                                <span className="text-white/20">·</span>
+                                <span className="inline-flex items-center gap-1 text-[#f87171] shrink-0">
+                                  <ShieldAlert className="w-3 h-3" />
+                                  Bez barier
+                                </span>
+                              </>
+                            )}
+                          </div>
+                          {t.eventType === 'race' && !isTraining && unlocked && (
+                            <div className="mt-1.5 h-1 rounded-full bg-white/8 overflow-hidden">
+                              <div
+                                className="h-full rounded-full transition-all"
+                                style={{
+                                  width: `${(progCount / MAX_DIFFICULTY) * 100}%`,
+                                  backgroundColor: progCount >= MAX_DIFFICULTY ? '#4ade80' : '#f59e0b',
+                                }}
+                              />
+                            </div>
                           )}
                         </div>
                       </button>
@@ -459,12 +593,15 @@ export const MainHub: React.FC<MainHubProps> = ({
               )}
             </>
           )}
+          </div>
         </section>
 
         <div className="hidden lg:block lg:col-span-3" />
 
         {/* Right Panel: Vehicle & Launch */}
-        <section className="pointer-events-auto md:col-span-6 lg:col-span-4 bg-[#0b0e14]/94 border border-white/12 rounded-2xl p-3.5 sm:p-5 shadow-[0_20px_50px_rgba(0,0,0,0.6)] space-y-3 sm:space-y-4">
+        <section className="pointer-events-auto md:col-span-6 lg:col-span-4 zelbet-panel rounded-2xl overflow-hidden">
+          <div className="zelbet-hazard-bar h-0.5 w-full" />
+          <div className="p-3.5 sm:p-5 space-y-3 sm:space-y-4">
           <div className="flex items-start justify-between gap-3">
             <div className="min-w-0">
               <div className="text-[10px] font-bold uppercase tracking-[0.18em] text-[#f59e0b]">
@@ -482,8 +619,50 @@ export const MainHub: React.FC<MainHubProps> = ({
               className="shrink-0 flex items-center gap-1.5 px-3 py-2 rounded-lg bg-[#161b26] hover:bg-[#1f2636] border border-[#f59e0b]/45 text-xs font-display font-bold uppercase tracking-wider text-[#f59e0b] cursor-pointer transition-colors"
             >
               <Car className="w-3.5 h-3.5" />
-              Garaż (23)
+              Garaż ({CAR_ORDER.length})
             </button>
+          </div>
+
+          <div
+            data-testid="hub-car-rating"
+            className="flex flex-wrap items-center justify-between gap-2 bg-[#12161f] border border-white/10 rounded-xl px-3 py-2"
+          >
+            <div className="flex items-center gap-2">
+              <span
+                className="w-7 h-7 rounded inline-flex items-center justify-center font-display font-bold text-sm text-[#0b0e14] shrink-0"
+                style={{
+                  backgroundColor: ratingTier.color,
+                  boxShadow: ratingTier.code === 'Z' ? '0 0 14px rgba(232,121,249,0.7)' : undefined,
+                }}
+              >
+                {ratingTier.code}
+              </span>
+              <div>
+                <div className="text-[9px] uppercase tracking-wider text-[#94a3b8]">Ocena Auta (PI)</div>
+                <div className="font-mono-tech text-sm font-bold text-white tabular-nums leading-none">
+                  {playerRating}
+                  <span className="text-[10px] text-[#64748b] font-normal"> / {MAX_CAR_RATING}</span>
+                </div>
+              </div>
+            </div>
+            {!isTraining && !isDriftAcademy && (isBossTab || activeTrack.eventType === 'race') && (
+              <div className="text-right">
+                <div className="text-[9px] uppercase tracking-wider text-[#94a3b8]">
+                  Rywale śr. {estRivalRating}
+                </div>
+                <div
+                  className={`font-mono-tech text-[11px] font-bold ${
+                    payoutPreview.tier === 'penalty'
+                      ? 'text-[#f87171]'
+                      : payoutPreview.tier === 'bonus'
+                        ? 'text-[#4ade80]'
+                        : 'text-[#e2e8f0]'
+                  }`}
+                >
+                  {mode === 'campaign' ? payoutPreview.label : `Klasa ${ratingTier.label}`}
+                </div>
+              </div>
+            )}
           </div>
 
           <div className="space-y-2.5">
@@ -508,9 +687,9 @@ export const MainHub: React.FC<MainHubProps> = ({
 
             <div className="grid grid-cols-2 gap-3 text-[10px]">
               <div>
-                <div className="flex justify-between text-[#94a3b8] mb-1">
-                  <span>Zegary OEM</span>
-                  <span className="font-semibold text-[#e2e8f0] truncate max-w-[125px]">
+                <div className="flex items-center justify-between gap-1.5 text-[#94a3b8] mb-1">
+                  <span className="whitespace-nowrap shrink-0">Zegary</span>
+                  <span className="font-semibold text-[#e2e8f0] truncate max-w-[115px]">
                     {CAR_GAUGE_THEMES[progress.selectedCar].clusterTitle}
                   </span>
                 </div>
@@ -577,7 +756,17 @@ export const MainHub: React.FC<MainHubProps> = ({
             Edytuj Build „{autoPreset === 'drift' ? 'DRIFT' : 'WYŚCIG'}” lub Zmień Auto
           </button>
 
-          {isBossTab ? (
+          {!selectedTrackUnlocked ? (
+            <button
+              type="button"
+              data-start="true"
+              disabled
+              className="w-full py-3.5 rounded-xl bg-[#252a36] text-[#94a3b8] border border-white/10 font-display font-bold text-sm uppercase tracking-wider flex items-center justify-center gap-2 cursor-not-allowed"
+            >
+              <Lock className="w-4 h-4 text-[#f59e0b]" />
+              Wymagany Poz. {selectedUnlockLvl} XP (Twój poz. {progress.level})
+            </button>
+          ) : isBossTab ? (
             <button
               type="button"
               data-start="true"
@@ -592,12 +781,12 @@ export const MainHub: React.FC<MainHubProps> = ({
               type="button"
               data-start="true"
               onClick={onLaunchRun}
-              className={`w-full py-3.5 rounded-xl font-display font-bold text-base uppercase tracking-wider shadow-lg flex items-center justify-center gap-2 cursor-pointer transition-colors ${
+              className={`w-full py-3.5 rounded-xl font-display font-bold text-base uppercase tracking-wider flex items-center justify-center gap-2 cursor-pointer transition-colors ${
                 isDriftAcademy
                   ? 'bg-[#a78bfa] hover:bg-[#c4b5fd] text-[#0b0e14]'
                   : isTraining
                     ? 'bg-[#22c55e] hover:bg-[#4ade80] text-[#0b0e14]'
-                    : 'bg-[#f59e0b] hover:bg-[#fbbf24] text-[#0b0e14]'
+                    : 'bg-[#f59e0b] hover:bg-[#fbbf24] text-[#0b0e14] zelbet-cta'
               }`}
             >
               <Play className="w-5 h-5 fill-current" />
@@ -610,11 +799,12 @@ export const MainHub: React.FC<MainHubProps> = ({
                     : 'Startuj Wyścig (8 Aut)'}
             </button>
           )}
+          </div>
         </section>
       </div>
 
       {/* Bottom Minimal Shortcut Strip */}
-      <div className="hidden lg:block mx-auto bg-[#0b0e14]/88 px-4 py-1.5 rounded-lg text-center text-[11px] tracking-wide text-[#94a3b8] border border-white/10 shrink-0">
+      <div className="hidden lg:block mx-auto zelbet-panel-soft px-4 py-1.5 rounded-lg text-center text-[11px] tracking-wide text-[#94a3b8] shrink-0">
         <span className="text-[#e2e8f0] font-semibold">
           {formatKeyCode(keys.throttle)}/{formatKeyCode(keys.steerLeft)}/{formatKeyCode(keys.brake)}/{formatKeyCode(keys.steerRight)}
         </span>{' '}

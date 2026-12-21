@@ -2,12 +2,14 @@ import React, { useEffect, useRef } from 'react';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { RacingAudioEngine } from '../game/audio';
-import { AI_RIVAL_NAMES, CAR_CATALOG, CAR_ORDER, TRACK_CATALOG } from '../game/catalog';
+import { AI_RIVAL_NAMES, CAR_CATALOG, TRACK_CATALOG } from '../game/catalog';
+import { GamepadBrand, GamepadManager } from '../game/gamepad';
 import { buildCarModel, CarModelRig } from '../game/models';
 import {
   AiRivalSim,
   computeAdjustedRaceStandings,
   computeCarStats,
+  computeLiveRacePosition,
   ControlInputs,
   createAiRivals,
   createBossGierekRival,
@@ -20,6 +22,11 @@ import {
   stepVehiclePhysics,
   VehicleSimState,
 } from '../game/physics';
+import {
+  computeCarRating,
+  computeRatingPayoutMultiplier,
+  getRivalCarPoolForDifficulty,
+} from '../game/rating';
 import { getAutoPresetForEvent } from '../game/progress';
 import { detectKeyConflicts } from '../game/settings';
 import { buildTrackSpline, TrackSpline } from '../game/spline';
@@ -33,14 +40,28 @@ import {
   DriftDrillState,
   GameMode,
   GhostFrame,
+  GridEntry,
   LiveTelemetry,
+  MpPlayerPose,
+  MpPlayerSummary,
   PlayerProgress,
+  RatingPayoutInfo,
   RebindAction,
   RunResultSnapshot,
   TouchControlState,
   TrackGhostRun,
   TrackId,
 } from '../game/types';
+
+export interface MultiplayerSessionConfig {
+  active: boolean;
+  roomCode: string;
+  myPlayerId: string | null;
+  remotePlayers: MpPlayerSummary[];
+  remotePosesRef: React.MutableRefObject<Record<string, MpPlayerPose>>;
+  onSendPose?: (pose: Omit<MpPlayerPose, 'playerId'>) => void;
+  onFinishMp?: (finishTimeSec: number, penaltySec: number) => void;
+}
 
 interface GameCanvasProps {
   screen: AppScreen;
@@ -57,10 +78,17 @@ interface GameCanvasProps {
   finishDriftTrigger: number;
   recoverTriggerNonce: number;
   resetDrillNonce: number;
+  skipIntroNonce?: number;
   touchInputRef?: React.MutableRefObject<TouchControlState>;
+  multiplayerSession?: MultiplayerSessionConfig;
   onTelemetry: (t: LiveTelemetry) => void;
   onDrillCompleted?: (drillId: DriftDrillId) => void;
   onSaveGhostRun?: (trackId: TrackId, ghostRun: TrackGhostRun) => void;
+  onGamepadStatusChange?: (status: { connected: boolean; brand: GamepadBrand; name: string }) => void;
+  onGamepadPause?: () => void;
+  onGamepadConfirm?: () => void;
+  onCycleCamera?: () => void;
+  onToggleTransmission?: () => void;
   onRunComplete: (
     result: Omit<RunResultSnapshot, 'cashEarned' | 'xpEarned' | 'leveledUp' | 'newLevel' | 'wonCampaignLevel'>,
   ) => void;
@@ -125,10 +153,17 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
   finishDriftTrigger,
   recoverTriggerNonce,
   resetDrillNonce,
+  skipIntroNonce = 0,
   touchInputRef,
+  multiplayerSession,
   onTelemetry,
   onDrillCompleted,
   onSaveGhostRun,
+  onGamepadStatusChange,
+  onGamepadPause,
+  onGamepadConfirm,
+  onCycleCamera,
+  onToggleTransmission,
   onRunComplete,
 }) => {
   const mountRef = useRef<HTMLDivElement | null>(null);
@@ -146,12 +181,19 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
   const onTelemetryRef = useRef(onTelemetry);
   const onDrillCompletedRef = useRef(onDrillCompleted);
   const onSaveGhostRunRef = useRef(onSaveGhostRun);
+  const onGamepadStatusChangeRef = useRef(onGamepadStatusChange);
+  const onGamepadPauseRef = useRef(onGamepadPause);
+  const onGamepadConfirmRef = useRef(onGamepadConfirm);
+  const onCycleCameraRef = useRef(onCycleCamera);
+  const onToggleTransmissionRef = useRef(onToggleTransmission);
   const onRunCompleteRef = useRef(onRunComplete);
   const runNonceRef = useRef(runNonce);
   const finishDriftTriggerRef = useRef(finishDriftTrigger);
   const recoverTriggerNonceRef = useRef(recoverTriggerNonce);
   const resetDrillNonceRef = useRef(resetDrillNonce);
+  const skipIntroNonceRef = useRef(skipIntroNonce);
   const touchControlsRef = useRef(touchInputRef);
+  const mpSessionRef = useRef(multiplayerSession);
 
   screenRef.current = screen;
   modeRef.current = mode;
@@ -166,12 +208,19 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
   onTelemetryRef.current = onTelemetry;
   onDrillCompletedRef.current = onDrillCompleted;
   onSaveGhostRunRef.current = onSaveGhostRun;
+  onGamepadStatusChangeRef.current = onGamepadStatusChange;
+  onGamepadPauseRef.current = onGamepadPause;
+  onGamepadConfirmRef.current = onGamepadConfirm;
+  onCycleCameraRef.current = onCycleCamera;
+  onToggleTransmissionRef.current = onToggleTransmission;
   onRunCompleteRef.current = onRunComplete;
   runNonceRef.current = runNonce;
   finishDriftTriggerRef.current = finishDriftTrigger;
   recoverTriggerNonceRef.current = recoverTriggerNonce;
   resetDrillNonceRef.current = resetDrillNonce;
+  skipIntroNonceRef.current = skipIntroNonce;
   touchControlsRef.current = touchInputRef;
+  mpSessionRef.current = multiplayerSession;
 
   useEffect(() => {
     const container = mountRef.current;
@@ -213,8 +262,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     const camera = new THREE.PerspectiveCamera(
       62,
       (container.clientWidth || window.innerWidth) / (container.clientHeight || window.innerHeight),
-      0.15,
-      1400,
+      0.25,
+      3800,
     );
 
     const pmremGenerator = new THREE.PMREMGenerator(renderer);
@@ -224,18 +273,18 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     const hemiLight = new THREE.HemisphereLight(0xa5c8e8, 0x3b332b, 0.78);
     scene.add(hemiLight);
 
-    const keyLight = new THREE.DirectionalLight(0xfff1d6, 1.85);
+    const keyLight = new THREE.DirectionalLight(0xfff1d6, 1.9);
     keyLight.position.set(80, 120, 60);
     keyLight.castShadow = !isSoftwareGl;
-    keyLight.shadow.mapSize.set(1024, 1024);
-    keyLight.shadow.camera.near = 10;
-    keyLight.shadow.camera.far = 360;
-    keyLight.shadow.camera.left = -90;
-    keyLight.shadow.camera.right = 90;
-    keyLight.shadow.camera.top = 90;
-    keyLight.shadow.camera.bottom = -90;
-    keyLight.shadow.bias = -0.0005;
-    keyLight.shadow.normalBias = 0.02;
+    keyLight.shadow.mapSize.set(2048, 2048);
+    keyLight.shadow.camera.near = 12;
+    keyLight.shadow.camera.far = 250;
+    keyLight.shadow.camera.left = -62;
+    keyLight.shadow.camera.right = 62;
+    keyLight.shadow.camera.top = 62;
+    keyLight.shadow.camera.bottom = -62;
+    keyLight.shadow.bias = -0.00035;
+    keyLight.shadow.normalBias = 0.03;
     scene.add(keyLight);
     scene.add(keyLight.target);
 
@@ -245,6 +294,9 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
 
     const textures = createProceduralTextures(renderer);
     const audio = new RacingAudioEngine();
+    const gamepad = new GamepadManager();
+    let lastGpKey = '';
+    const showcaseTexturesToDispose: THREE.Texture[] = [];
 
     // Smoke pool
     const smokeGeo = new THREE.SphereGeometry(0.42, 8, 6);
@@ -281,6 +333,9 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       transparent: true,
       opacity: 0.56,
       depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -3,
+      polygonOffsetUnits: -3,
     });
     const skidMesh = new THREE.InstancedMesh(skidGeo, skidMat, SKID_POOL_SIZE);
     skidMesh.frustumCulled = false;
@@ -366,20 +421,30 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     let playerRig: CarModelRig | null = null;
     let ghostRig: CarModelRig | null = null;
     let rivalRigs: CarModelRig[] = [];
+    const mpRemoteRigs = new Map<string, CarModelRig>();
     let currentSpline: TrackSpline | null = null;
     let playerSim: VehicleSimState | null = null;
     let rivalsSim: AiRivalSim[] = [];
 
     let elapsedRaceSec = 0;
+    let introCutsceneSec = 0;
+    let introCutsceneTotalSec = 4.4;
     let countdownSec = 3.0;
     let lastBeepSecond = 4;
     let activeRunNonce = -1;
     let activeFinishTrigger = finishDriftTrigger;
     let activeRecoverTrigger = recoverTriggerNonce;
     let activeResetDrillNonce = resetDrillNonce;
+    let activeSkipIntroNonce = skipIntroNonce;
     let runReported = false;
     let drillReportedDone = false;
     let lastDrillState: DriftDrillState | null = null;
+    let currentRatingInfo: RatingPayoutInfo | null = null;
+    let currentIntroGrid: GridEntry[] = [];
+    let gridCenterX = 0;
+    let gridCenterY = 0;
+    let gridCenterZ = 0;
+    let gridHeading = 0;
 
     let candidateGhostFrames: GhostFrame[] = [];
     let ghostSampleAccum = 0;
@@ -498,89 +563,359 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     };
     applyGraphicsQuality(progressRef.current.settings.graphicsQuality);
 
+    const createTwilightSkyTexture = () => {
+      const c = document.createElement('canvas');
+      c.width = 512;
+      c.height = 256;
+      const ctx = c.getContext('2d')!;
+      const grad = ctx.createLinearGradient(0, 0, 0, c.height);
+      grad.addColorStop(0.0, '#050814');
+      grad.addColorStop(0.28, '#0f1730');
+      grad.addColorStop(0.46, '#271e42');
+      grad.addColorStop(0.56, '#7a3329');
+      grad.addColorStop(0.62, '#d97706');
+      grad.addColorStop(0.66, '#0f1422');
+      grad.addColorStop(1.0, '#070a11');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, c.width, c.height);
+
+      // Subtle sunset glow disc behind the skyline
+      const sunGrad = ctx.createRadialGradient(c.width * 0.52, c.height * 0.56, 6, c.width * 0.52, c.height * 0.56, 120);
+      sunGrad.addColorStop(0, 'rgba(253, 224, 71, 0.72)');
+      sunGrad.addColorStop(0.35, 'rgba(249, 115, 22, 0.42)');
+      sunGrad.addColorStop(1, 'rgba(249, 115, 22, 0)');
+      ctx.fillStyle = sunGrad;
+      ctx.fillRect(0, 0, c.width, c.height);
+
+      // Subtle stars near zenith
+      for (let i = 0; i < 85; i++) {
+        const sx = (i * 197) % c.width;
+        const sy = (i * 53) % Math.floor(c.height * 0.42);
+        const alpha = 0.25 + ((i * 29) % 55) / 100;
+        ctx.fillStyle = `rgba(226, 232, 240, ${alpha})`;
+        ctx.fillRect(sx, sy, i % 7 === 0 ? 2 : 1, i % 7 === 0 ? 2 : 1);
+      }
+
+      const tex = new THREE.CanvasTexture(c);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      showcaseTexturesToDispose.push(tex);
+      return tex;
+    };
+
+    const createSkyscraperWindowsTexture = () => {
+      const c = document.createElement('canvas');
+      c.width = 128;
+      c.height = 256;
+      const ctx = c.getContext('2d')!;
+      ctx.fillStyle = '#070a12';
+      ctx.fillRect(0, 0, c.width, c.height);
+
+      for (let row = 8; row < c.height - 8; row += 12) {
+        const litRow = (row * 17) % 5 !== 0;
+        for (let col = 8; col < c.width - 8; col += 14) {
+          const hash = (row * 31 + col * 13) % 100;
+          if (litRow && hash > 34) {
+            ctx.fillStyle =
+              hash > 86 ? '#7dd3fc' : hash > 58 ? '#fcd34d' : '#f59e0b';
+            ctx.globalAlpha = 0.45 + ((hash % 40) / 100);
+            ctx.fillRect(col, row, 8, 5);
+          } else {
+            ctx.fillStyle = '#111827';
+            ctx.globalAlpha = 0.85;
+            ctx.fillRect(col, row, 8, 5);
+          }
+        }
+      }
+      ctx.globalAlpha = 1;
+      const tex = new THREE.CanvasTexture(c);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.wrapS = THREE.RepeatWrapping;
+      tex.wrapT = THREE.RepeatWrapping;
+      showcaseTexturesToDispose.push(tex);
+      return tex;
+    };
+
+    const createDeckGridTexture = () => {
+      const c = document.createElement('canvas');
+      c.width = 256;
+      c.height = 256;
+      const ctx = c.getContext('2d')!;
+      ctx.fillStyle = '#141923';
+      ctx.fillRect(0, 0, 256, 256);
+
+      ctx.strokeStyle = 'rgba(148, 163, 184, 0.14)';
+      ctx.lineWidth = 2;
+      for (let p = 0; p <= 256; p += 64) {
+        ctx.beginPath();
+        ctx.moveTo(p, 0);
+        ctx.lineTo(p, 256);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(0, p);
+        ctx.lineTo(256, p);
+        ctx.stroke();
+      }
+      // Faint damp specular patches
+      for (let i = 0; i < 6; i++) {
+        const rx = ((i * 73) % 210) + 20;
+        const ry = ((i * 119) % 210) + 20;
+        const g = ctx.createRadialGradient(rx, ry, 4, rx, ry, 48);
+        g.addColorStop(0, 'rgba(56, 189, 248, 0.08)');
+        g.addColorStop(1, 'rgba(56, 189, 248, 0)');
+        ctx.fillStyle = g;
+        ctx.fillRect(0, 0, 256, 256);
+      }
+
+      const tex = new THREE.CanvasTexture(c);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.wrapS = THREE.RepeatWrapping;
+      tex.wrapT = THREE.RepeatWrapping;
+      tex.repeat.set(9, 9);
+      showcaseTexturesToDispose.push(tex);
+      return tex;
+    };
+
     const ensureShowcase = (targetCarId: CarId, targetColor?: string) => {
       if (!showcaseGroup) {
         showcaseGroup = new THREE.Group();
 
-        const floorMat = new THREE.MeshStandardMaterial({
-          map: textures.zelbetDeckMap,
-          color: 0x2a313c,
-          roughness: 0.86,
-          metalness: 0.08,
+        // 1. Twilight gradient sky dome with sunset glow & stars
+        const skyMat = new THREE.MeshBasicMaterial({
+          map: createTwilightSkyTexture(),
+          side: THREE.BackSide,
+          fog: false,
         });
-        const paddockFloor = new THREE.Mesh(new THREE.CircleGeometry(46, 48), floorMat);
+        const skyDome = new THREE.Mesh(new THREE.SphereGeometry(175, 32, 20), skyMat);
+        skyDome.rotation.y = Math.PI * 0.92;
+        showcaseGroup.add(skyDome);
+
+        // 2. Reflective wet dark rooftop arena deck
+        const deckMat = new THREE.MeshStandardMaterial({
+          map: createDeckGridTexture(),
+          color: 0x3b4454,
+          roughness: 0.24,
+          metalness: 0.45,
+        });
+        const paddockFloor = new THREE.Mesh(new THREE.CircleGeometry(56, 64), deckMat);
         paddockFloor.rotation.x = -Math.PI / 2;
         paddockFloor.position.y = -0.18;
         paddockFloor.receiveShadow = true;
         showcaseGroup.add(paddockFloor);
 
+        // Checkered motorsport kerb ring around the outer turntable apron
+        const kerbAmberMat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, emissive: 0xd97706, emissiveIntensity: 0.3, roughness: 0.5 });
+        const kerbDarkMat = new THREE.MeshStandardMaterial({ color: 0x161b26, roughness: 0.65 });
+        const kerbSegs = 40;
+        for (let i = 0; i < kerbSegs; i++) {
+          const ang = (i / kerbSegs) * Math.PI * 2;
+          const kb = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.08, 0.55), i % 2 === 0 ? kerbAmberMat : kerbDarkMat);
+          kb.position.set(Math.cos(ang) * 11.4, -0.14, Math.sin(ang) * 11.4);
+          kb.rotation.y = -ang + Math.PI / 2;
+          showcaseGroup.add(kb);
+        }
+
+        // 3. Elevated carbon-steel turntable with dual neon halo rings
         const plinthMat = new THREE.MeshStandardMaterial({
           map: textures.zelbetDeckMap,
-          color: 0x646e7d,
-          roughness: 0.65,
-          metalness: 0.25,
+          color: 0x333c4b,
+          roughness: 0.42,
+          metalness: 0.45,
         });
-        const plinth = new THREE.Mesh(new THREE.CylinderGeometry(5.6, 6.0, 0.18, 48), plinthMat);
+        const plinth = new THREE.Mesh(new THREE.CylinderGeometry(5.35, 5.85, 0.18, 56), plinthMat);
         plinth.position.y = -0.09;
         plinth.receiveShadow = true;
         showcaseGroup.add(plinth);
 
         const steelLipMat = new THREE.MeshStandardMaterial({
-          color: 0x1c212b,
-          roughness: 0.45,
-          metalness: 0.72,
+          color: 0x1e2532,
+          roughness: 0.32,
+          metalness: 0.85,
         });
-        const steelLip = new THREE.Mesh(new THREE.TorusGeometry(5.85, 0.09, 10, 56), steelLipMat);
+        const steelLip = new THREE.Mesh(new THREE.TorusGeometry(5.65, 0.09, 10, 64), steelLipMat);
         steelLip.rotation.x = Math.PI / 2;
         steelLip.position.y = -0.05;
         showcaseGroup.add(steelLip);
 
         const amberRingMat = new THREE.MeshStandardMaterial({
-          color: 0xf59e0b,
+          color: 0xfbbf24,
           emissive: 0xf59e0b,
-          emissiveIntensity: 1.5,
-          roughness: 0.3,
+          emissiveIntensity: 2.1,
+          roughness: 0.2,
         });
-        const amberRing = new THREE.Mesh(new THREE.TorusGeometry(5.68, 0.032, 8, 64), amberRingMat);
+        const amberRing = new THREE.Mesh(new THREE.TorusGeometry(5.48, 0.04, 8, 64), amberRingMat);
         amberRing.rotation.x = Math.PI / 2;
-        amberRing.position.y = 0.005;
+        amberRing.position.y = 0.015;
         showcaseGroup.add(amberRing);
 
-        const gantryMat = new THREE.MeshStandardMaterial({
-          color: 0x151922,
-          roughness: 0.6,
-          metalness: 0.65,
+        const cyanRingMat = new THREE.MeshStandardMaterial({
+          color: 0x7dd3fc,
+          emissive: 0x38bdf8,
+          emissiveIntensity: 1.85,
+          roughness: 0.2,
         });
-        const stripLightMat = new THREE.MeshBasicMaterial({ color: 0xffe4b5 });
-        for (const gz of [-11.5, -21]) {
-          const postL = new THREE.Mesh(new THREE.BoxGeometry(0.45, 7.2, 0.45), gantryMat);
-          postL.position.set(-9.5, 3.4, gz);
-          const postR = new THREE.Mesh(new THREE.BoxGeometry(0.45, 7.2, 0.45), gantryMat);
-          postR.position.set(9.5, 3.4, gz);
-          const beam = new THREE.Mesh(new THREE.BoxGeometry(19.6, 0.48, 0.52), gantryMat);
-          beam.position.set(0, 6.9, gz);
-          const strip = new THREE.Mesh(new THREE.BoxGeometry(11.5, 0.08, 0.14), stripLightMat);
-          strip.position.set(0, 6.62, gz);
-          showcaseGroup.add(postL, postR, beam, strip);
+        const cyanRing = new THREE.Mesh(new THREE.TorusGeometry(7.2, 0.032, 8, 64), cyanRingMat);
+        cyanRing.rotation.x = Math.PI / 2;
+        cyanRing.position.y = -0.15;
+        showcaseGroup.add(cyanRing);
+
+        // Radial accent light ticks around plinth
+        for (let i = 0; i < 8; i++) {
+          const a = (i / 8) * Math.PI * 2;
+          const tickMesh = new THREE.Mesh(
+            new THREE.BoxGeometry(0.12, 0.025, 0.9),
+            i % 2 === 0 ? amberRingMat : cyanRingMat,
+          );
+          tickMesh.position.set(Math.cos(a) * 6.45, -0.16, Math.sin(a) * 6.45);
+          tickMesh.rotation.y = -a + Math.PI / 2;
+          showcaseGroup.add(tickMesh);
         }
 
-        const towerMat = new THREE.MeshStandardMaterial({
-          map: textures.concreteWallMap,
-          color: 0x3b424f,
-          roughness: 0.9,
+        // 4. Three angled LED motorsport light-arches framing the car
+        const trussMat = new THREE.MeshStandardMaterial({
+          color: 0x161c27,
+          roughness: 0.5,
+          metalness: 0.78,
         });
-        const towerPositions = [
-          [-26, 8, -32],
-          [28, 12, -36],
-          [-38, 15, -18],
-          [34, 6, -16],
-          [0, 18, -46],
+        const warmLedMat = new THREE.MeshBasicMaterial({ color: 0xfde68a });
+        const coolLedMat = new THREE.MeshBasicMaterial({ color: 0x7dd3fc });
+        const archConfigs = [
+          { z: -7.5, span: 15.5, h: 6.2, tilt: 0.14, mat: warmLedMat },
+          { z: -14.0, span: 19.2, h: 7.4, tilt: 0.08, mat: coolLedMat },
+          { z: -21.5, span: 23.0, h: 8.6, tilt: 0.04, mat: warmLedMat },
         ];
-        for (const [tx, ty, tz] of towerPositions) {
-          const b = new THREE.Mesh(new THREE.BoxGeometry(11, 36, 11), towerMat);
-          b.position.set(tx, ty - 14, tz);
-          showcaseGroup.add(b);
+        for (const cfg of archConfigs) {
+          const arch = new THREE.Group();
+          arch.position.set(0, 0, cfg.z);
+          arch.rotation.x = cfg.tilt;
+          const half = cfg.span * 0.5;
+          const postL = new THREE.Mesh(new THREE.BoxGeometry(0.38, cfg.h, 0.42), trussMat);
+          postL.position.set(-half, cfg.h * 0.5 - 0.18, 0);
+          const postR = new THREE.Mesh(new THREE.BoxGeometry(0.38, cfg.h, 0.42), trussMat);
+          postR.position.set(half, cfg.h * 0.5 - 0.18, 0);
+          const beam = new THREE.Mesh(new THREE.BoxGeometry(cfg.span + 0.45, 0.4, 0.45), trussMat);
+          beam.position.set(0, cfg.h - 0.18, 0);
+          const ledH = new THREE.Mesh(new THREE.BoxGeometry(cfg.span * 0.78, 0.08, 0.12), cfg.mat);
+          ledH.position.set(0, cfg.h - 0.42, 0.08);
+          const ledL = new THREE.Mesh(new THREE.BoxGeometry(0.08, cfg.h * 0.7, 0.12), cfg.mat);
+          ledL.position.set(-half + 0.24, cfg.h * 0.48, 0.1);
+          const ledR = new THREE.Mesh(new THREE.BoxGeometry(0.08, cfg.h * 0.7, 0.12), cfg.mat);
+          ledR.position.set(half - 0.24, cfg.h * 0.48, 0.1);
+          arch.add(postL, postR, beam, ledH, ledL, ledR);
+          showcaseGroup.add(arch);
         }
+
+        // 5. Two sweeping volumetric spotlight cones behind the arena
+        const beamGroupL = new THREE.Group();
+        beamGroupL.position.set(-14, 0, -24);
+        const beamGroupR = new THREE.Group();
+        beamGroupR.position.set(14, 0, -24);
+        const beamGeo = new THREE.ConeGeometry(5.5, 42, 20, 1, true);
+        beamGeo.translate(0, 21, 0);
+        const beamMatAmber = new THREE.MeshBasicMaterial({
+          color: 0xf59e0b,
+          transparent: true,
+          opacity: 0.065,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+          blending: THREE.AdditiveBlending,
+        });
+        const beamMatCyan = new THREE.MeshBasicMaterial({
+          color: 0x38bdf8,
+          transparent: true,
+          opacity: 0.065,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+          blending: THREE.AdditiveBlending,
+        });
+        beamGroupL.add(new THREE.Mesh(beamGeo, beamMatCyan));
+        beamGroupR.add(new THREE.Mesh(beamGeo, beamMatAmber));
+        beamGroupL.rotation.z = -0.32;
+        beamGroupR.rotation.z = 0.28;
+        showcaseGroup.add(beamGroupL, beamGroupR);
+
+        // 6. Rich illuminated city skyline semicircle with aviation beacons
+        const winTex = createSkyscraperWindowsTexture();
+        const beaconMat = new THREE.MeshBasicMaterial({ color: 0xef4444 });
+        const beaconGeo = new THREE.SphereGeometry(0.28, 6, 6);
+        const towerDefs = [
+          { a: -2.65, r: 44, w: 9, h: 32, d: 9 },
+          { a: -2.35, r: 48, w: 11, h: 48, d: 10 },
+          { a: -2.08, r: 42, w: 8, h: 28, d: 8 },
+          { a: -1.82, r: 52, w: 13, h: 58, d: 12 },
+          { a: -1.58, r: 58, w: 14, h: 66, d: 12 },
+          { a: -1.32, r: 46, w: 10, h: 42, d: 10 },
+          { a: -1.04, r: 50, w: 12, h: 54, d: 11 },
+          { a: -0.78, r: 44, w: 9, h: 34, d: 9 },
+          { a: -0.52, r: 48, w: 11, h: 45, d: 10 },
+          { a: 0.45, r: 46, w: 10, h: 30, d: 9 },
+          { a: 0.85, r: 52, w: 12, h: 44, d: 11 },
+          { a: 1.38, r: 54, w: 13, h: 38, d: 12 },
+          { a: 1.98, r: 50, w: 11, h: 36, d: 10 },
+          { a: 2.55, r: 46, w: 10, h: 28, d: 9 },
+        ];
+        for (let i = 0; i < towerDefs.length; i++) {
+          const td = towerDefs[i];
+          const tx = Math.cos(td.a) * td.r;
+          const tz = Math.sin(td.a) * td.r;
+          const tMat = new THREE.MeshStandardMaterial({
+            color: i % 3 === 0 ? 0x162032 : 0x1c2331,
+            emissive: 0xffffff,
+            emissiveMap: winTex,
+            emissiveIntensity: 0.85,
+            roughness: 0.45,
+            metalness: 0.6,
+          });
+          const body = new THREE.Mesh(new THREE.BoxGeometry(td.w, td.h, td.d), tMat);
+          body.position.set(tx, td.h * 0.5 - 6, tz);
+          body.lookAt(0, td.h * 0.5 - 6, 0);
+          showcaseGroup.add(body);
+
+          if (td.h >= 40) {
+            const crown = new THREE.Mesh(new THREE.BoxGeometry(td.w * 0.68, 3.2, td.d * 0.68), trussMat);
+            crown.position.set(tx, td.h - 4.4, tz);
+            showcaseGroup.add(crown);
+            const beacon = new THREE.Mesh(beaconGeo, beaconMat);
+            beacon.position.set(tx, td.h - 1.6, tz);
+            showcaseGroup.add(beacon);
+          }
+        }
+
+        // 7. Ambient glowing ember / dust motes
+        const moteCount = isSoftwareGl ? 36 : 90;
+        const motePositions = new Float32Array(moteCount * 3);
+        const moteColors = new Float32Array(moteCount * 3);
+        for (let i = 0; i < moteCount; i++) {
+          const rad = 4 + Math.random() * 22;
+          const ang = Math.random() * Math.PI * 2;
+          motePositions[i * 3] = Math.cos(ang) * rad;
+          motePositions[i * 3 + 1] = 0.4 + Math.random() * 8.5;
+          motePositions[i * 3 + 2] = Math.sin(ang) * rad;
+          const isAmber = i % 3 !== 0;
+          moteColors[i * 3] = isAmber ? 0.98 : 0.28;
+          moteColors[i * 3 + 1] = isAmber ? 0.68 : 0.78;
+          moteColors[i * 3 + 2] = isAmber ? 0.18 : 0.98;
+        }
+        const moteGeo = new THREE.BufferGeometry();
+        moteGeo.setAttribute('position', new THREE.BufferAttribute(motePositions, 3));
+        moteGeo.setAttribute('color', new THREE.BufferAttribute(moteColors, 3));
+        const moteMat = new THREE.PointsMaterial({
+          size: 0.16,
+          vertexColors: true,
+          transparent: true,
+          opacity: 0.75,
+          depthWrite: false,
+          blending: THREE.AdditiveBlending,
+        });
+        const motes = new THREE.Points(moteGeo, moteMat);
+        showcaseGroup.add(motes);
+
+        // Save animated handles
+        showcaseGroup.userData.beamGroupL = beamGroupL;
+        showcaseGroup.userData.beamGroupR = beamGroupR;
+        showcaseGroup.userData.amberRingMat = amberRingMat;
+        showcaseGroup.userData.cyanRingMat = cyanRingMat;
+        showcaseGroup.userData.motes = motes;
+
         scene.add(showcaseGroup);
       }
 
@@ -594,13 +929,15 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         showcaseCarColor = targetColor;
       }
 
-      scene.background = new THREE.Color('#0c1016');
-      scene.fog = new THREE.FogExp2('#0c1016', 0.017);
-      keyLight.color.setHex(0xfff2db);
-      keyLight.intensity = 2.05;
-      rimLight.color.setHex(0x60a5fa);
-      rimLight.intensity = 0.9;
-      hemiLight.intensity = 0.72;
+      scene.background = new THREE.Color('#0a0f1d');
+      scene.fog = new THREE.FogExp2('#16182c', 0.0095);
+      keyLight.color.setHex(0xffeed4);
+      keyLight.intensity = 2.35;
+      rimLight.color.setHex(0x38bdf8);
+      rimLight.intensity = 1.45;
+      hemiLight.color.setHex(0xa5b4fc);
+      hemiLight.groundColor.setHex(0x2a1f1d);
+      hemiLight.intensity = 0.85;
     };
 
     const disposeWorldGroup = () => {
@@ -630,15 +967,73 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       const track = TRACK_CATALOG[tId];
 
       scene.background = new THREE.Color(track.skyColor);
-      scene.fog = new THREE.Fog(track.fogColor, 120, track.isElevatedZelbet ? 560 : 420);
       if (track.theme === 'katowice_night') {
+        scene.fog = new THREE.Fog('#16162e', 110, 440);
+        hemiLight.color.setHex(0x6366f1);
+        hemiLight.groundColor.setHex(0x271e38);
+        hemiLight.intensity = 0.85;
         keyLight.color.setHex(0xc4dbff);
-        keyLight.intensity = 1.4;
-        hemiLight.intensity = 0.95;
+        keyLight.intensity = 1.35;
+        rimLight.color.setHex(0xf59e0b);
+        rimLight.intensity = 0.72;
+      } else if (track.isElevatedZelbet) {
+        scene.fog = new THREE.Fog('#b46532', 140, 620);
+        hemiLight.color.setHex(0xfcd34d);
+        hemiLight.groundColor.setHex(0x3a2a24);
+        hemiLight.intensity = 0.82;
+        keyLight.color.setHex(0xffc978);
+        keyLight.intensity = 2.05;
+        rimLight.color.setHex(0x818cf8);
+        rimLight.intensity = 0.78;
+      } else if (track.theme === 'tatry_alpine') {
+        scene.fog = new THREE.Fog('#c7ddf5', 140, 520);
+        hemiLight.color.setHex(0xbfdbfe);
+        hemiLight.groundColor.setHex(0x3b4958);
+        hemiLight.intensity = 0.86;
+        keyLight.color.setHex(0xffffff);
+        keyLight.intensity = 1.95;
+        rimLight.color.setHex(0x93c5fd);
+        rimLight.intensity = 0.65;
+      } else if (track.theme === 'coastal_hel') {
+        scene.fog = new THREE.Fog('#bae6fd', 150, 540);
+        hemiLight.color.setHex(0x7dd3fc);
+        hemiLight.groundColor.setHex(0x6b5c43);
+        hemiLight.intensity = 0.88;
+        keyLight.color.setHex(0xfff7dc);
+        keyLight.intensity = 1.98;
+        rimLight.color.setHex(0x38bdf8);
+        rimLight.intensity = 0.62;
+      } else if (track.theme === 'nowa_huta' || track.theme === 'highway_a4') {
+        scene.fog = new THREE.Fog('#94a3b8', 130, 480);
+        hemiLight.color.setHex(0xcbd5e1);
+        hemiLight.groundColor.setHex(0x3f3a34);
+        hemiLight.intensity = 0.84;
+        keyLight.color.setHex(0xffe7c2);
+        keyLight.intensity = 1.78;
+        rimLight.color.setHex(0x94a3b8);
+        rimLight.intensity = 0.58;
+      } else if (
+        track.theme === 'parking_bestia' ||
+        track.theme === 'parking_galeria' ||
+        track.theme === 'drift_academy'
+      ) {
+        scene.fog = new THREE.Fog('#1e293b', 110, 400);
+        hemiLight.color.setHex(0x94a3b8);
+        hemiLight.groundColor.setHex(0x1f242e);
+        hemiLight.intensity = 0.82;
+        keyLight.color.setHex(0xffedd5);
+        keyLight.intensity = 1.68;
+        rimLight.color.setHex(0x60a5fa);
+        rimLight.intensity = 0.72;
       } else {
-        keyLight.color.setHex(0xfff1d6);
-        keyLight.intensity = 1.85;
-        hemiLight.intensity = 0.78;
+        scene.fog = new THREE.Fog(track.fogColor, 130, 490);
+        hemiLight.color.setHex(0x93c5fd);
+        hemiLight.groundColor.setHex(0x3a422b);
+        hemiLight.intensity = 0.8;
+        keyLight.color.setHex(0xfff3d6);
+        keyLight.intensity = 1.92;
+        rimLight.color.setHex(0x7dd3fc);
+        rimLight.intensity = 0.58;
       }
 
       const spline = buildTrackSpline(track, 16);
@@ -709,8 +1104,22 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         ghostRig = null;
       }
 
-      // Rivals: Boss 1v1 or 7 AI Rivals (solo in Drift, Training, or Drift Academy)
-      if (isBossDuelRef.current) {
+      // Rivals: Multiplayer remote rigs, Boss 1v1, or 7 AI Rivals
+      mpRemoteRigs.clear();
+      const mpNowSetup = mpSessionRef.current;
+      if (mpNowSetup?.active) {
+        rivalsSim = [];
+        rivalRigs = [];
+        for (const rp of mpNowSetup.remotePlayers) {
+          if (rp.id === mpNowSetup.myPlayerId) continue;
+          const rig = buildCarModel(rp.carId, textures.shadowDiscMap, 0.02, rp.color, isSoftwareGl);
+          rig.root.rotation.order = 'YXZ';
+          rig.root.position.set(playerSim.x, playerSim.y, playerSim.z);
+          rig.root.rotation.y = -playerSim.heading;
+          worldGroup.add(rig.root);
+          mpRemoteRigs.set(rp.id, rig);
+        }
+      } else if (isBossDuelRef.current) {
         const boss = createBossGierekRival(spline);
         rivalsSim = [boss];
         const bossRig = buildCarModel('gierkowoz', textures.shadowDiscMap, 0.02, '#7f1d1d', isSoftwareGl);
@@ -720,7 +1129,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         worldGroup.add(bossRig.root);
         rivalRigs = [bossRig];
       } else if (track.eventType === 'race' && curMode !== 'training' && curMode !== 'drift_tutorial') {
-        const rivalPool = CAR_ORDER.filter((id) => id !== 'gierkowoz' && id !== cId);
+        const rivalPool = getRivalCarPoolForDifficulty(difficultyRef.current, cId);
         rivalsSim = createAiRivals(spline, difficultyRef.current, AI_RIVAL_NAMES, rivalPool);
         rivalRigs = rivalsSim.map((r) => {
           const rig = buildCarModel(r.carId, textures.shadowDiscMap, 0.02, undefined, isSoftwareGl);
@@ -733,6 +1142,52 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       } else {
         rivalsSim = [];
         rivalRigs = [];
+      }
+
+      // Compute player & rival car ratings + rating-based payout multiplier + grid scoreboard
+      const playerRating = computeCarRating(stats);
+      if (rivalsSim.length > 0) {
+        const avgRivalRating = Math.round(
+          rivalsSim.reduce((acc, r) => acc + (r.rating ?? 700), 0) / rivalsSim.length,
+        );
+        currentRatingInfo = computeRatingPayoutMultiplier(playerRating, avgRivalRating);
+        currentIntroGrid = [
+          {
+            id: 'player',
+            name: prog.nickname?.trim() || 'Gracz',
+            carId: cId,
+            carName: CAR_CATALOG[cId].shortName,
+            rating: playerRating,
+            isPlayer: true,
+          },
+          ...rivalsSim.map((r) => ({
+            id: r.id,
+            name: r.name,
+            carId: r.carId,
+            carName: CAR_CATALOG[r.carId].shortName,
+            rating: r.rating ?? 700,
+            isPlayer: false,
+            skillPct: r.skillPct,
+          })),
+        ].sort((a, b) => b.rating - a.rating);
+
+        // Compute overhead camera center across all grid vehicles
+        let sx = playerSim.x;
+        let sy = playerSim.y;
+        let sz = playerSim.z;
+        for (const r of rivalsSim) {
+          sx += r.x;
+          sy += r.y;
+          sz += r.z;
+        }
+        const total = 1 + rivalsSim.length;
+        gridCenterX = sx / total;
+        gridCenterY = sy / total;
+        gridCenterZ = sz / total;
+        gridHeading = playerSim.heading;
+      } else {
+        currentRatingInfo = computeRatingPayoutMultiplier(playerRating, playerRating);
+        currentIntroGrid = [];
       }
 
       for (const p of smokePool) {
@@ -768,7 +1223,15 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       camera.lookAt(camTarget);
 
       elapsedRaceSec = 0;
-      // Instant start in Drift Academy, full 3..2..1 countdown in Races & Boss Duel!
+      const playAerialIntro =
+        !mpSessionRef.current?.active &&
+        track.eventType === 'race' &&
+        curMode !== 'training' &&
+        curMode !== 'drift_tutorial' &&
+        rivalsSim.length > 0;
+      introCutsceneTotalSec = 4.4;
+      introCutsceneSec = playAerialIntro ? introCutsceneTotalSec : 0;
+      // Instant start in Drift Academy, full 3..2..1 countdown after optional aerial intro!
       countdownSec = curMode === 'drift_tutorial' ? 0 : 3.0;
       lastBeepSecond = 4;
       runReported = false;
@@ -821,17 +1284,36 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       const track = TRACK_CATALOG[tId];
       const cId = carIdRef.current;
 
-      const standings =
-        track.eventType === 'race' && currentSpline
+      const mpFinish = mpSessionRef.current;
+      const baseTimeSec = sim.finished ? sim.finishTimeSec : elapsedRaceSec;
+      const finalDriftPts = Math.round(sim.totalDriftPoints + (sim.eliminated ? 0 : sim.currentDriftPoints));
+
+      let mpPosition = 1;
+      let mpTotal = 1;
+      if (mpFinish?.active) {
+        const remotes = mpFinish.remotePlayers.filter((rp) => rp.id !== mpFinish.myPlayerId);
+        mpTotal = 1 + remotes.length;
+        for (const rp of remotes) {
+          const pose = mpFinish.remotePosesRef.current[rp.id];
+          const progRemote = pose ? pose.totalProgress : rp.totalProgress;
+          if (progRemote > sim.totalProgress) mpPosition++;
+        }
+        mpFinish.onFinishMp?.(baseTimeSec, sim.penaltySec);
+      }
+
+      const standings = mpFinish?.active
+        ? {
+            playerAdjustedTimeSec: Number((baseTimeSec + sim.penaltySec).toFixed(2)),
+            finalPosition: mpPosition,
+            beatBoss: true,
+          }
+        : track.eventType === 'race' && currentSpline
           ? computeAdjustedRaceStandings(sim, rivalsSim, track, currentSpline, elapsedRaceSec)
           : {
-              playerAdjustedTimeSec: Number(((sim.finished ? sim.finishTimeSec : elapsedRaceSec) + sim.penaltySec).toFixed(2)),
+              playerAdjustedTimeSec: Number((baseTimeSec + sim.penaltySec).toFixed(2)),
               finalPosition: 1,
               beatBoss: true,
             };
-
-      const baseTimeSec = sim.finished ? sim.finishTimeSec : elapsedRaceSec;
-      const finalDriftPts = Math.round(sim.totalDriftPoints + (sim.eliminated ? 0 : sim.currentDriftPoints));
 
       if (curMode === 'training' && track.eventType === 'race' && sim.finished && !sim.eliminated && candidateGhostFrames.length > 4) {
         onSaveGhostRunRef.current?.(track.id, {
@@ -849,9 +1331,19 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         trackName: track.name,
         carId: cId,
         carName: CAR_CATALOG[cId].name,
+        playerRating: currentRatingInfo?.playerRating,
+        avgRivalRating: currentRatingInfo?.avgRivalRating,
+        ratingDiffPct: currentRatingInfo?.diffPct,
+        ratingPayoutMult: currentRatingInfo?.multiplier ?? 1,
         difficulty: difficultyRef.current,
         position: standings.finalPosition,
-        totalRacers: isBossDuelRef.current ? 2 : track.eventType === 'race' && curMode !== 'training' ? 8 : 1,
+        totalRacers: mpFinish?.active
+          ? mpTotal
+          : isBossDuelRef.current
+            ? 2
+            : track.eventType === 'race' && curMode !== 'training'
+              ? 8
+              : 1,
         baseTimeSec,
         penaltySec: sim.penaltySec,
         recoveryCount: sim.recoveryCount,
@@ -876,6 +1368,34 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       audio.setVolumes(progNow.muted, progNow.settings);
       if (progNow.settings.graphicsQuality !== currentGraphicsQuality) {
         applyGraphicsQuality(progNow.settings.graphicsQuality);
+      }
+
+      // Poll Xbox / PlayStation Gamepad every frame for hot-plug detection & menu/drive inputs
+      const gp = gamepad.poll(progNow.settings.steeringSensitivity);
+      const gpKey = `${gp.connected ? 1 : 0}|${gp.brand}|${gp.name}`;
+      if (gpKey !== lastGpKey) {
+        lastGpKey = gpKey;
+        onGamepadStatusChangeRef.current?.({
+          connected: gp.connected,
+          brand: gp.brand,
+          name: gp.name,
+        });
+      }
+      if (gp.connected) {
+        if (gp.pausePressed) {
+          if (curScreen === 'title') {
+            onGamepadConfirmRef.current?.();
+          } else {
+            onGamepadPauseRef.current?.();
+          }
+        } else if (gp.confirmPressed && (curScreen === 'title' || (curScreen === 'playing' && introCutsceneSec > 0))) {
+          onGamepadConfirmRef.current?.();
+        }
+        if (curScreen === 'playing') {
+          if (gp.cameraPressed) onCycleCameraRef.current?.();
+          if (gp.transmissionPressed) onToggleTransmissionRef.current?.();
+          if (gp.recoverPressed) recoverQueued = true;
+        }
       }
 
       if ((curScreen === 'playing' || curScreen === 'paused' || curScreen === 'gameover') && runNonceRef.current !== activeRunNonce) {
@@ -916,18 +1436,40 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         ensureShowcase(carIdRef.current, progNow.carColors?.[carIdRef.current]);
         if (showcaseGroup) showcaseGroup.visible = true;
 
-        showcaseAngle += dt * 0.28;
-        const radius = curScreen === 'title' ? 6.2 : 6.6;
-        const camY = curScreen === 'title' ? 1.85 : 2.15;
+        showcaseAngle += dt * 0.24;
+        const radius = curScreen === 'title' ? 5.95 : 6.4;
+        const camY = curScreen === 'title' ? 1.55 + Math.sin(showcaseAngle * 0.8) * 0.14 : 2.05;
         camera.position.set(
           Math.cos(showcaseAngle) * radius,
           camY,
           Math.sin(showcaseAngle) * radius,
         );
         if (curScreen === 'title') {
-          camera.lookAt(-Math.sin(showcaseAngle) * 1.45, 0.55, Math.cos(showcaseAngle) * 1.45);
+          camera.lookAt(-Math.sin(showcaseAngle) * 1.48, 0.58, Math.cos(showcaseAngle) * 1.48);
         } else {
           camera.lookAt(0, 0.65, 0);
+        }
+
+        if (showcaseGroup) {
+          const bL = showcaseGroup.userData.beamGroupL as THREE.Group | undefined;
+          const bR = showcaseGroup.userData.beamGroupR as THREE.Group | undefined;
+          if (bL) bL.rotation.z = -0.32 + Math.sin(showcaseAngle * 1.15) * 0.24;
+          if (bR) bR.rotation.z = 0.28 + Math.cos(showcaseAngle * 0.95) * 0.24;
+          const aMat = showcaseGroup.userData.amberRingMat as THREE.MeshStandardMaterial | undefined;
+          const cMat = showcaseGroup.userData.cyanRingMat as THREE.MeshStandardMaterial | undefined;
+          if (aMat) aMat.emissiveIntensity = 1.9 + Math.sin(showcaseAngle * 2.2) * 0.35;
+          if (cMat) cMat.emissiveIntensity = 1.65 + Math.cos(showcaseAngle * 1.8) * 0.3;
+          const motes = showcaseGroup.userData.motes as THREE.Points | undefined;
+          if (motes) {
+            motes.rotation.y += dt * 0.08;
+            const posAttr = motes.geometry.getAttribute('position') as THREE.BufferAttribute;
+            const arr = posAttr.array as Float32Array;
+            for (let i = 1; i < arr.length; i += 3) {
+              arr[i] += dt * 0.35;
+              if (arr[i] > 9.0) arr[i] = 0.4;
+            }
+            posAttr.needsUpdate = true;
+          }
         }
 
         if (showcaseCarRig?.mixerDrum) {
@@ -954,11 +1496,21 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           recoverQueued = true;
         }
 
-        if (curScreen === 'playing') {
-          const wallStep = document.hidden ? 0 : Math.min(rawDt, 0.25);
+        // Handle skip aerial intro request
+        if (skipIntroNonceRef.current !== activeSkipIntroNonce) {
+          activeSkipIntroNonce = skipIntroNonceRef.current;
+          if (introCutsceneSec > 0) {
+            introCutsceneSec = 0;
+          }
+        }
 
-          if (countdownSec > 0) {
-            countdownSec = Math.max(0, countdownSec - wallStep);
+        if (curScreen === 'playing') {
+          const introStep = document.hidden ? 0 : Math.min(rawDt, 0.12);
+
+          if (introCutsceneSec > 0) {
+            introCutsceneSec = Math.max(0, introCutsceneSec - introStep);
+          } else if (countdownSec > 0) {
+            countdownSec = Math.max(0, countdownSec - introStep);
             const ceilSec = Math.ceil(countdownSec);
             if (ceilSec < lastBeepSecond && ceilSec >= 1) {
               lastBeepSecond = ceilSec;
@@ -968,17 +1520,17 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
               audio.playOneShot('go');
             }
           } else {
-            elapsedRaceSec += wallStep;
+            elapsedRaceSec += document.hidden ? 0 : dt;
           }
 
-          if (recoverQueued && !playerSim.eliminated && !playerSim.finished) {
+          if (recoverQueued && !playerSim.eliminated && !playerSim.finished && introCutsceneSec <= 0) {
             recoverQueued = false;
             const applyPen = curMode !== 'training' && curMode !== 'drift_tutorial';
             recoverVehicleToTrack(playerSim, stats, track, currentSpline, applyPen);
             audio.playOneShot('recover');
           }
 
-          const countdownActive = countdownSec > 0;
+          const countdownActive = introCutsceneSec > 0 || countdownSec > 0;
           const tc = touchControlsRef.current?.current;
 
           const steerRawLeft = isActionActive('steerLeft') || Boolean(tc?.steerLeft) ? -1 : 0;
@@ -988,22 +1540,29 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
 
           if (tc && typeof tc.steerAxis === 'number' && Math.abs(tc.steerAxis) > 0.02) {
             keyboardSteerRamp = Math.max(-1, Math.min(1, tc.steerAxis * steerSens));
+          } else if (gp.connected && Math.abs(gp.steer) > 0.02) {
+            keyboardSteerRamp = Math.max(-1, Math.min(1, gp.steer));
           } else if (targetDigitalSteer !== 0) {
-            keyboardSteerRamp += (targetDigitalSteer - keyboardSteerRamp) * Math.min(1, dt * 8.5 * steerSens);
+            keyboardSteerRamp += (targetDigitalSteer - keyboardSteerRamp) * Math.min(1, dt * 10.5 * steerSens);
           } else {
-            keyboardSteerRamp += (0 - keyboardSteerRamp) * Math.min(1, dt * 13);
+            keyboardSteerRamp += (0 - keyboardSteerRamp) * Math.min(1, dt * 16);
             if (Math.abs(keyboardSteerRamp) < 0.01) keyboardSteerRamp = 0;
           }
 
+          const digitalThrottle = isActionActive('throttle') || tc?.throttle ? 1 : 0;
+          const digitalBrake = isActionActive('brake') || tc?.brake ? 1 : 0;
+          const effThrottle = Math.max(digitalThrottle, gp.throttle);
+          const effBrake = Math.max(digitalBrake, gp.brake);
+
           const inputs: ControlInputs = {
-            throttle: isActionActive('throttle') || tc?.throttle ? 1 : 0,
-            brake: isActionActive('brake') || tc?.brake ? 1 : 0,
+            throttle: effThrottle,
+            brake: effBrake,
             steer: Math.max(-1, Math.min(1, keyboardSteerRamp)),
-            handbrake: isActionActive('handbrake') || Boolean(tc?.handbrake),
-            clutch: isActionActive('clutch') || Boolean(tc?.clutch),
-            nitro: isActionActive('nitro') || Boolean(tc?.nitro),
-            shiftUpPressed: shiftUpQueued || Boolean(tc?.shiftUpQueued),
-            shiftDownPressed: shiftDownQueued || Boolean(tc?.shiftDownQueued),
+            handbrake: isActionActive('handbrake') || Boolean(tc?.handbrake) || gp.handbrake,
+            clutch: isActionActive('clutch') || Boolean(tc?.clutch) || gp.clutch,
+            nitro: isActionActive('nitro') || Boolean(tc?.nitro) || gp.nitro,
+            shiftUpPressed: shiftUpQueued || Boolean(tc?.shiftUpQueued) || gp.shiftUpPressed,
+            shiftDownPressed: shiftDownQueued || Boolean(tc?.shiftDownQueued) || gp.shiftDownPressed,
           };
           shiftUpQueued = false;
           shiftDownQueued = false;
@@ -1041,6 +1600,15 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             for (const ev of stepRes.events) {
               if (ev === 'shift' || ev === 'crash' || ev === 'przekladka' || ev === 'bank' || ev === 'nitro' || ev === 'fall') {
                 audio.playOneShot(ev);
+              }
+              if (gp.connected) {
+                if (ev === 'crash' || ev === 'fall') {
+                  gamepad.rumble(0.75, 0.9, 220);
+                } else if (ev === 'nitro') {
+                  gamepad.rumble(0.28, 0.14, 120);
+                } else if (ev === 'przekladka') {
+                  gamepad.rumble(0.2, 0.1, 90);
+                }
               }
             }
 
@@ -1175,40 +1743,91 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             if (rig.mixerDrum) rig.mixerDrum.rotation.x += dt * 2.5;
           }
 
-          // Smoke & Skidmarks scaled by graphics quality
+          // Real-Time Multiplayer Pose Streaming & Remote Car Interpolation
+          const mpActive = mpSessionRef.current;
+          if (mpActive?.active) {
+            mpActive.onSendPose?.({
+              x: Number(playerSim.x.toFixed(2)),
+              y: Number(playerSim.y.toFixed(2)),
+              z: Number(playerSim.z.toFixed(2)),
+              heading: Number(playerSim.heading.toFixed(3)),
+              speedMs: Number(Math.hypot(playerSim.vx, playerSim.vz).toFixed(2)),
+              wheelSteerAngle: Number(playerSim.wheelSteerAngle.toFixed(3)),
+              braking: inputs.brake > 0 || inputs.handbrake,
+              lap: playerSim.lap,
+              totalProgress: Number(playerSim.totalProgress.toFixed(4)),
+              penaltySec: playerSim.penaltySec,
+              finished: playerSim.finished,
+              finishTimeSec: playerSim.finished ? playerSim.finishTimeSec : null,
+            });
+            const lerpT = Math.min(1, dt * 14);
+            for (const rp of mpActive.remotePlayers) {
+              if (rp.id === mpActive.myPlayerId) continue;
+              let rig = mpRemoteRigs.get(rp.id);
+              if (!rig && worldGroup) {
+                rig = buildCarModel(rp.carId, textures.shadowDiscMap, 0.02, rp.color, isSoftwareGl);
+                rig.root.rotation.order = 'YXZ';
+                worldGroup.add(rig.root);
+                mpRemoteRigs.set(rp.id, rig);
+              }
+              const pose = mpActive.remotePosesRef.current[rp.id];
+              if (!rig || !pose) continue;
+              rig.root.position.x += (pose.x - rig.root.position.x) * lerpT;
+              rig.root.position.y += (pose.y - rig.root.position.y) * lerpT;
+              rig.root.position.z += (pose.z - rig.root.position.z) * lerpT;
+              const targetRotY = -pose.heading;
+              let dAng = targetRotY - rig.root.rotation.y;
+              while (dAng > Math.PI) dAng -= Math.PI * 2;
+              while (dAng < -Math.PI) dAng += Math.PI * 2;
+              rig.root.rotation.y += dAng * lerpT;
+              rig.frontLeftPivot.rotation.y = -pose.wheelSteerAngle;
+              rig.frontRightPivot.rotation.y = -pose.wheelSteerAngle;
+              rig.brakeLightsMat.emissiveIntensity = pose.braking ? 3.0 : 0.65;
+              const spinDelta = pose.speedMs * dt * 2.8;
+              for (const w of rig.wheels) w.rotation.z -= spinDelta;
+            }
+          }
+
+          // Smoke & Skidmarks scaled by graphics quality (includes burnout / manual clutch-kick wheelspin!)
           const speedKmh = Math.hypot(playerSim.vx, playerSim.vz) * 3.6;
-          const emitSmoke = currentGraphicsQuality !== 'low' && (playerSim.isDrifting || (inputs.handbrake && speedKmh > 18)) && !playerSim.fallingOff;
+          const isSpinningWheels = (playerSim.wheelSpinRatio ?? 0) > 0.22;
+          const emitSmoke =
+            currentGraphicsQuality !== 'low' &&
+            (playerSim.isDrifting || isSpinningWheels || (inputs.handbrake && speedKmh > 18)) &&
+            !playerSim.fallingOff;
           if (emitSmoke) {
             const p = smokePool[smokeCursor];
             smokeCursor = (smokeCursor + 1) % SMOKE_POOL_SIZE;
             p.active = true;
-            p.x = playerSim.x - Math.cos(playerSim.heading) * 1.3 + (Math.random() - 0.5) * 1.0;
+            const drivenFront = stats.drivetrain === 'FWD' && isSpinningWheels && !playerSim.isDrifting;
+            const axleSign = drivenFront ? 1.2 : -1.3;
+            p.x = playerSim.x + Math.cos(playerSim.heading) * axleSign + (Math.random() - 0.5) * 1.0;
             p.y = playerSim.y + 0.32;
-            p.z = playerSim.z - Math.sin(playerSim.heading) * 1.3 + (Math.random() - 0.5) * 1.0;
+            p.z = playerSim.z + Math.sin(playerSim.heading) * axleSign + (Math.random() - 0.5) * 1.0;
             p.vx = (Math.random() - 0.5) * 1.2;
-            p.vy = 0.85 + Math.random() * 1.0;
+            p.vy = 0.85 + Math.random() * 1.05;
             p.vz = (Math.random() - 0.5) * 1.2;
             p.age = 0;
             p.maxAge = 0.55 + Math.random() * 0.35;
-            p.scale = playerSim.inWater ? 0.35 : 0.55;
+            p.scale = playerSim.inWater ? 0.35 : isSpinningWheels ? 0.62 : 0.55;
 
             if (!playerSim.inWater) {
               skidEmitAccum += dt;
               if (skidEmitAccum >= (currentGraphicsQuality === 'medium' ? 0.08 : 0.045)) {
                 skidEmitAccum = 0;
                 const carDims = CAR_CATALOG[cId].dimensions;
-                const rearDist = carDims.wheelBase * 0.5;
+                const axleDist = drivenFront ? -carDims.wheelBase * 0.5 : carDims.wheelBase * 0.5;
                 const halfTrack = carDims.width * 0.45;
                 const cosH = Math.cos(playerSim.heading);
                 const sinH = Math.sin(playerSim.heading);
-                const velAngle = Math.atan2(playerSim.vz, playerSim.vx);
+                const velAngle = speedKmh > 2 ? Math.atan2(playerSim.vz, playerSim.vx) : playerSim.heading;
                 for (const side of [-1, 1]) {
                   const sm = skidPool[skidCursor];
                   skidCursor = (skidCursor + 1) % SKID_POOL_SIZE;
                   sm.active = true;
-                  sm.x = playerSim.x - cosH * rearDist - sinH * (halfTrack * side);
-                  sm.y = playerSim.y + 0.055;
-                  sm.z = playerSim.z - sinH * rearDist + cosH * (halfTrack * side);
+                  sm.x = playerSim.x - cosH * axleDist - sinH * (halfTrack * side);
+                  sm.y = playerSim.y + 0.084;
+                  sm.z = playerSim.z - sinH * axleDist + cosH * (halfTrack * side);
                   sm.rotY = -velAngle + Math.PI / 2;
                   _dummyObj.position.set(sm.x, sm.y, sm.z);
                   _dummyObj.rotation.set(0, sm.rotY, 0);
@@ -1305,7 +1924,25 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           part.visible = camMode !== 'first';
         }
 
-        if (camMode === 'first') {
+        if (introCutsceneSec > 0) {
+          // Aerial overhead sweep framing ALL vehicles lined up on the starting grid
+          cockpitGroup.visible = false;
+          for (const part of playerRig.cabinExteriorParts) {
+            part.visible = true;
+          }
+          const p = 1 - introCutsceneSec / Math.max(0.1, introCutsceneTotalSec);
+          const orbitAngle = gridHeading + Math.PI * 0.78 - p * Math.PI * 0.62;
+          const radius = 29 - p * 4.5;
+          const elev = 25 - p * 3.5;
+          _vec3A.set(
+            gridCenterX + Math.cos(orbitAngle) * radius,
+            gridCenterY + elev,
+            gridCenterZ + Math.sin(orbitAngle) * radius,
+          );
+          _vec3B.set(gridCenterX, gridCenterY - 2.2, gridCenterZ);
+          camPos.lerp(_vec3A, 1 - Math.exp(-8 * dt));
+          camTarget.lerp(_vec3B, 1 - Math.exp(-8 * dt));
+        } else if (camMode === 'first') {
           cockpitGroup.visible = true;
           steeringWheel.rotation.z = -playerSim.wheelSteerAngle * 2.2;
           _vec3A.set(playerSim.x + fwdX * 0.2, playerSim.y + carHeight * 0.85, playerSim.z + fwdZ * 0.2);
@@ -1322,8 +1959,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             _vec3B.set(playerSim.x + fwdX * 10, playerSim.y + 1.4, playerSim.z + fwdZ * 10);
           } else {
             const velLen = Math.hypot(playerSim.vx, playerSim.vz);
-            const lookDirX = velLen > 4 ? fwdX * 0.7 + (playerSim.vx / velLen) * 0.3 : fwdX;
-            const lookDirZ = velLen > 4 ? fwdZ * 0.7 + (playerSim.vz / velLen) * 0.3 : fwdZ;
+            const lookDirX = velLen > 4 ? fwdX * 0.78 + (playerSim.vx / velLen) * 0.22 : fwdX;
+            const lookDirZ = velLen > 4 ? fwdZ * 0.78 + (playerSim.vz / velLen) * 0.22 : fwdZ;
             _vec3A.set(playerSim.x - lookDirX * 8.4, playerSim.y + 3.4, playerSim.z - lookDirZ * 8.4);
             _vec3B.set(playerSim.x + fwdX * 9, playerSim.y + 1.25, playerSim.z + fwdZ * 9);
           }
@@ -1352,11 +1989,27 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           const latSpeedNow = -playerSim.vx * fwdZ + playerSim.vz * fwdX;
           const slipDegNow = Math.round((Math.atan2(latSpeedNow, Math.abs(fwdSpeedNow) + 0.1) * 180) / Math.PI);
 
+          const mpTel = mpSessionRef.current;
+          const mpRemotes = mpTel?.active
+            ? mpTel.remotePlayers.filter((rp) => rp.id !== mpTel.myPlayerId)
+            : [];
+
           let position = 1;
           let topRival: AiRivalSim | null = null;
-          if (track.eventType === 'race' && rivalsSim.length > 0) {
-            const standing = computeAdjustedRaceStandings(playerSim, rivalsSim, track, currentSpline, elapsedRaceSec);
-            position = standing.finalPosition;
+          let mpLeaderId: string | null = null;
+          let mpLeaderProg = playerSim.totalProgress;
+          if (mpTel?.active && mpRemotes.length > 0) {
+            for (const rp of mpRemotes) {
+              const p = mpTel.remotePosesRef.current[rp.id];
+              const progR = p ? p.totalProgress : rp.totalProgress;
+              if (progR > playerSim.totalProgress) position++;
+              if (progR > mpLeaderProg) {
+                mpLeaderProg = progR;
+                mpLeaderId = rp.id;
+              }
+            }
+          } else if (track.eventType === 'race' && rivalsSim.length > 0) {
+            position = computeLiveRacePosition(playerSim, rivalsSim);
             for (const r of rivalsSim) {
               if (!topRival || r.totalProgress > topRival.totalProgress) topRival = r;
             }
@@ -1380,14 +2033,32 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           }
 
           const tcNow = touchControlsRef.current?.current;
+          const effThrottleNow = Math.max(isActionActive('throttle') || tcNow?.throttle ? 1 : 0, gp.throttle);
+          const effBrakeNow = Math.max(isActionActive('brake') || tcNow?.brake ? 1 : 0, gp.brake);
+          const maxPowerKwNow = stats.maxPowerKw ?? Math.round(stats.horsepower * 0.7457);
+          const powerKwNow = stats.isElectric
+            ? Math.round(maxPowerKwNow * Math.max(0, Math.min(1, effThrottleNow * (countdownSec > 0 ? 0.15 : 1))))
+            : undefined;
+          const regenPctNow = stats.isElectric ? Math.round(effBrakeNow * (speedKmh > 6 ? 100 : 0)) : 0;
+
           onTelemetryRef.current({
             carId: cId,
             horsepower: stats.horsepower,
+            isElectric: stats.isElectric,
+            powerKw: powerKwNow,
+            maxPowerKw: maxPowerKwNow,
+            regenPct: regenPctNow,
+            playerRating: currentRatingInfo?.playerRating,
+            avgRivalRating: currentRatingInfo?.avgRivalRating,
+            ratingDiffPct: currentRatingInfo?.diffPct,
+            ratingPayoutMult: currentRatingInfo?.multiplier,
+            introCutsceneSec,
+            introGridEntries: currentIntroGrid,
             speedKmh,
             rpm: Math.round(playerSim.rpm),
             redlineRpm: stats.redlineRpm,
             gear: playerSim.gear,
-            clutchPressed: isActionActive('clutch') || Boolean(tcNow?.clutch),
+            clutchPressed: isActionActive('clutch') || Boolean(tcNow?.clutch) || gp.clutch,
             clutchSlip: playerSim.clutchSlip,
             turboBoostBar: Number(playerSim.turboBoostBar.toFixed(1)),
             nitroPct: Math.round(playerSim.nitroPct),
@@ -1412,15 +2083,21 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             wheelSurfaces: playerSim.wheelSurfaces,
             wheelLoads: playerSim.wheelLoads,
             brokenBarriersCount: Math.floor(playerSim.brokenBarriers.size / 3),
-            throttleInput: isActionActive('throttle') || tcNow?.throttle ? 1 : 0,
-            brakeInput: isActionActive('brake') || tcNow?.brake ? 1 : 0,
-            handbrakeActive: isActionActive('handbrake') || Boolean(tcNow?.handbrake),
+            throttleInput: effThrottleNow,
+            brakeInput: effBrakeNow,
+            handbrakeActive: isActionActive('handbrake') || Boolean(tcNow?.handbrake) || gp.handbrake,
             latG: Number((playerSim.latAccelSmooth / 9.81).toFixed(2)),
             longG: Number((playerSim.longAccelSmooth / 9.81).toFixed(2)),
             lap: Math.min(track.laps, playerSim.lap),
             totalLaps: track.laps,
             position,
-            totalRacers: isBossDuelRef.current ? 2 : track.eventType === 'race' && curMode !== 'training' ? 8 : 1,
+            totalRacers: mpTel?.active
+              ? 1 + mpRemotes.length
+              : isBossDuelRef.current
+                ? 2
+                : track.eventType === 'race' && curMode !== 'training'
+                  ? 8
+                  : 1,
             elapsedTimeSec: elapsedRaceSec,
             baseTimeSec: elapsedRaceSec,
             recoveryCount: playerSim.recoveryCount,
@@ -1443,13 +2120,27 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             minimapPoints: minimapPts,
             minimapObstacles,
             playerMinimapPos: { x: playerSim.x, z: playerSim.z, heading: playerSim.heading },
-            rivalsMinimapPos: rivalsSim.map((r) => ({
-              x: r.x,
-              z: r.z,
-              name: r.name,
-              ahead: r.totalProgress > playerSim!.totalProgress,
-              isLeader: r === topRival,
-            })),
+            rivalsMinimapPos: mpTel?.active
+              ? mpRemotes
+                  .map((rp) => {
+                    const p = mpTel.remotePosesRef.current[rp.id];
+                    if (!p) return null;
+                    return {
+                      x: p.x,
+                      z: p.z,
+                      name: rp.nickname,
+                      ahead: p.totalProgress > playerSim!.totalProgress,
+                      isLeader: rp.id === mpLeaderId,
+                    };
+                  })
+                  .filter((x): x is NonNullable<typeof x> => x !== null)
+              : rivalsSim.map((r) => ({
+                  x: r.x,
+                  z: r.z,
+                  name: r.name,
+                  ahead: r.totalProgress > playerSim!.totalProgress,
+                  isLeader: r === topRival,
+                })),
             activePreset: preset,
             installedEngineName: stats.engineName,
             isBossDuel: isBossDuelRef.current,
@@ -1458,6 +2149,19 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             cameraMode: cameraModeRef.current,
             lastCallout: playerSim.lastCallout,
           });
+        }
+      }
+
+      if (worldGroup) {
+        const turbines = worldGroup.userData.animatedTurbines as THREE.Group[] | undefined;
+        if (turbines) {
+          for (let i = 0; i < turbines.length; i++) {
+            turbines[i].rotation.z += dt * (0.55 + (i % 3) * 0.14);
+          }
+        }
+        const lhBeam = worldGroup.userData.lighthouseBeam as THREE.Group | undefined;
+        if (lhBeam) {
+          lhBeam.rotation.y += dt * 0.38;
         }
       }
 
@@ -1484,6 +2188,9 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       renderer.domElement.removeEventListener('webglcontextlost', onContextLost);
       renderer.domElement.removeEventListener('webglcontextrestored', onContextRestored);
       audio.dispose();
+      for (const tex of showcaseTexturesToDispose) {
+        tex.dispose();
+      }
       textures.dispose();
       renderer.dispose();
       if (renderer.domElement.parentNode === container) {
@@ -1496,6 +2203,11 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     <div
       ref={mountRef}
       data-testid="zelbet-3d-canvas"
+      onPointerDown={() => {
+        if (document.activeElement instanceof HTMLElement && document.activeElement !== document.body) {
+          document.activeElement.blur();
+        }
+      }}
       className="fixed inset-0 w-full h-full overflow-hidden bg-[#121417]"
     />
   );

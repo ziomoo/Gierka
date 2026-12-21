@@ -27,10 +27,10 @@ function buildSteps(nickname: string): TutorialStep[] {
   const driver = nickname.trim() || 'Młody Kierowco';
   return [
     {
-      title: 'Witaj w Żelbet Racing!',
+      title: 'Witaj w Eternite Racing!',
       mood: 'Powitanie na placu manewrowym',
-      quip: `„No ${driver}, wsiadaj! Zobaczmy, z jakiej płyty jesteś odlany!”`,
-      speech: `Cześć ${driver}! Nazywam się Marek Woch i jestem Twoim instruktorem w Żelbet Racing. Masz tu 14 maszyn — od Malucha 126p, Fabii HTP i Passata B5 po Suprę MK4, Veyrona i Betoniarkę W16 2500 KM. W Garażu wymienisz nawet cały silnik (swap) i zamontujesz części dopasowane do jego klasy!`,
+      quip: `„No ${driver}, wsiadaj! Zobaczmy, jak trzymasz apex!”`,
+      speech: `Cześć ${driver}! Nazywam się Marek Woch i jestem Twoim instruktorem w Eternite Racing. Masz tu 23 maszyny — od Malucha 126p, Fabii HTP i Passata B5 po Suprę MK4, Veyrona i Betoniarkę W16 2500 KM. W Garażu wymienisz nawet cały silnik (swap) i zamontujesz części dopasowane do jego klasy!`,
       bullets: [
         'Kampania: zdobywasz PLN i XP, kupujesz fury, swapujesz silniki i wspinasz się po 8 poziomach trudności na 8 torach.',
         'Sandbox (Jazda Dowolna): wszystkie fury, silniki i tory od razu za darmo + Gierkowóz edytowalny aż do 10 000 KM!',
@@ -139,7 +139,7 @@ export const TutorialModal: React.FC<TutorialModalProps> = ({ nickname, onClose 
       aria-labelledby="tutorial-title"
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4"
     >
-      <div className="w-full max-w-2xl bg-[#161920] border-2 border-[#f59e0b] rounded-xl shadow-2xl overflow-hidden">
+      <div className="w-full max-w-2xl zelbet-panel border-2 border-[#f59e0b]/80 rounded-2xl overflow-hidden">
         <div className="zelbet-hazard-bar h-2 w-full" />
         <div className="p-5 sm:p-6">
           {/* Top Bar: Character Identity + Voice Toggle + Skip Button */}
@@ -148,7 +148,7 @@ export const TutorialModal: React.FC<TutorialModalProps> = ({ nickname, onClose 
               <div className="relative shrink-0">
                 <img
                   src="/assets/aistudio/image_36ae499e.png"
-                  alt="Marek Woch — instruktor Żelbet Racing"
+                  alt="Marek Woch — instruktor Eternite Racing"
                   className={`w-20 h-20 sm:w-24 sm:h-24 rounded-xl object-cover border-2 transition-transform duration-150 bg-[#232833] ${
                     isTyping ? 'border-[#fbbf24] scale-[1.03]' : 'border-[#f59e0b]'
                   }`}

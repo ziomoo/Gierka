@@ -6,12 +6,22 @@ import {
   createEmptyBuild,
   createInitialProgress,
   DEFAULT_GIERKOWOZ_SANDBOX,
+  getCompatibleEngineSwaps,
+  getMaxUpgradeLevelForCar,
+  getXpPerkUpgradeCost,
   MAX_DIFFICULTY,
+  TIRE_COMPOUND_CATALOG,
+  TIRE_COMPOUND_ORDER,
   TRACK_CATALOG,
+  TRACK_UNLOCK_LEVELS,
+  XP_PERKS,
 } from './catalog';
+import { applyStickDeadzone, detectGamepadBrand, getGamepadGlyphs } from './gamepad';
+import { getTrackUnlockLevel, isTrackUnlockedForMode } from './progress';
 import {
   computeAdjustedRaceStandings,
   computeCarStats,
+  computeLiveRacePosition,
   ControlInputs,
   createAiRivals,
   createBossGierekRival,
@@ -21,10 +31,18 @@ import {
   FIXED_PHYSICS_DT,
   getGearMaxSpeedMs,
   recoverVehicleToTrack,
+  stepAiRival,
   stepVehiclePhysics,
 } from './physics';
 import { CAR_GAUGE_THEMES } from './gaugesConfig';
 import { detectMobileTouchDevice } from './mobileDetect';
+import {
+  computeCarRating,
+  computeRatingPayoutMultiplier,
+  getRatingTierInfo,
+  getRivalCarPoolForDifficulty,
+  MAX_CAR_RATING,
+} from './rating';
 import { exportEncryptedSaveCode, importEncryptedSaveCode } from './saveTransfer';
 import { DEFAULT_KEY_BINDINGS, detectKeyConflicts } from './settings';
 import {
@@ -68,8 +86,8 @@ test('computeCarStats applies upgrades and auto-handles Gierkowóz 10,000 HP lim
       suspension: 3,
       dampers: 3,
       weight: 3,
-      angleKit: 3,
-      nitro: 3,
+      angleKit: 5,
+      nitro: 5,
     },
   };
   const maxed = computeCarStats('bmw_e39', upgradedBuild, 'campaign', DEFAULT_GIERKOWOZ_SANDBOX, progress);
@@ -207,17 +225,19 @@ test('Per-gear rev limiter caps 1st gear speed while proper shifting accelerates
   );
 });
 
-test('All 23 cars compute valid realistic stats and Veyron outperforms Fabia HTP significantly', () => {
-  assert.equal(CAR_ORDER.length, 23);
+test('All 35 cars compute valid realistic stats and Veyron outperforms Fabia HTP significantly', () => {
+  assert.equal(CAR_ORDER.length, 35);
   const track = TRACK_CATALOG.autostrada_a4;
   const spline = buildTrackSpline(track);
 
   for (const id of CAR_ORDER) {
     const def = CAR_CATALOG[id];
     const stats = computeCarStats(id, createEmptyBuild(def.defaultDrivetrain), 'sandbox', DEFAULT_GIERKOWOZ_SANDBOX);
-    assert.ok(stats.horsepower > 0);
-    assert.ok(stats.maxSpeedKmh >= 120);
-    assert.ok(getGearMaxSpeedMs(stats, 4) > getGearMaxSpeedMs(stats, 1) * 2);
+    assert.ok(stats.horsepower > 0, `${id} hp > 0`);
+    assert.ok(stats.maxSpeedKmh >= 20, `${id} vmax >= 20`);
+    if (!stats.isElectric) {
+      assert.ok(getGearMaxSpeedMs(stats, 4) > getGearMaxSpeedMs(stats, 1) * 1.8, `${id} gears scale`);
+    }
   }
 
   const veyronStats = computeCarStats('bugatti_veyron', createEmptyBuild('AWD'), 'sandbox', DEFAULT_GIERKOWOZ_SANDBOX);
@@ -236,7 +256,7 @@ test('All 23 cars compute valid realistic stats and Veyron outperforms Fabia HTP
   assert.ok(veyronKmh > fabiaKmh * 2.1, `Expected Veyron (${veyronKmh.toFixed(0)}) >> Fabia (${fabiaKmh.toFixed(0)}) at 3.6s`);
 });
 
-test('Żelbet Master detects driving off the concrete edge and eliminates the racer', () => {
+test('Żelbet Master detects driving off the concrete edge and adds +20s penalty instead of eliminating', () => {
   const track = TRACK_CATALOG.zelbet_master;
   const spline = buildTrackSpline(track);
   const stats = computeCarStats('betoniarka_w16', createEmptyBuild('AWD'), 'sandbox', DEFAULT_GIERKOWOZ_SANDBOX);
@@ -250,12 +270,16 @@ test('Żelbet Master detects driving off the concrete edge and eliminates the ra
   const info = findClosestOnTrack(spline, state.x, state.z, track.isElevatedZelbet, state.sampleIndex);
   assert.equal(info.fellOffZelbet, true);
 
-  // Step physics until fall drops below threshold and triggers elimination
-  for (let i = 0; i < 90; i++) {
+  // Step physics until fall drops below threshold and triggers +20s recovery (NO elimination!)
+  let sawFalling = false;
+  for (let i = 0; i < 120; i++) {
     stepVehiclePhysics(state, stats, emptyInputs, track, spline, 'auto', 'race', 0.03, i * 0.03, false);
+    if (state.fallingOff) sawFalling = true;
   }
-  assert.equal(state.fallingOff, true);
-  assert.equal(state.eliminated, true);
+  assert.equal(sawFalling, true, 'Car should begin falling off elevated Żelbet deck');
+  assert.equal(state.eliminated, false, 'Falling off Żelbet must NOT eliminate the player');
+  assert.equal(state.penaltySec, 20, 'Falling off Żelbet must add exactly +20 penalty seconds');
+  assert.equal(state.recoveryCount, 1, 'Recovery count should increment once on Żelbet fall');
 });
 
 test('Drift scoring builds duration multiplier, edge multiplier, and przekładka transition bonus', () => {
@@ -686,7 +710,7 @@ test('Trackside barriers hold gentle scrapes and shatter under heavy perpendicul
   assert.ok(crashCar.brokenBarriers.size >= 1, 'Broken barrier state should persist in vehicle simulation');
 });
 
-test('All race tracks support 8 difficulty levels and all 23 vehicles have bespoke gauge themes', () => {
+test('All race tracks support 8 difficulty levels and all 35 vehicles have bespoke gauge themes', () => {
   assert.equal(MAX_DIFFICULTY, 8);
   const raceTracks = Object.values(TRACK_CATALOG).filter((t) => t.eventType === 'race');
   assert.equal(raceTracks.length, 8);
@@ -700,17 +724,17 @@ test('All race tracks support 8 difficulty levels and all 23 vehicles have bespo
   assert.equal(rivalsLv8.length, 7);
   assert.ok(rivalsLv8[0].basePaceMs > rivalsLv1[0].basePaceMs + 25);
 
-  assert.equal(CAR_ORDER.length, 23);
+  assert.equal(CAR_ORDER.length, 35);
   const seenBrands = new Set<string>();
   for (const carId of CAR_ORDER) {
     const theme = CAR_GAUGE_THEMES[carId];
     assert.ok(theme, `Missing gauge theme for ${carId}`);
     assert.ok(theme.clusterTitle.length > 3);
-    assert.ok(theme.baseSpeedScale >= 160);
-    assert.ok(theme.maxTachThousands >= 6);
+    assert.ok(theme.baseSpeedScale >= 35, `${carId} speed scale should be valid (incl. tractors)`);
+    assert.ok(theme.maxTachThousands >= 2.5, `${carId} tach scale should be valid (incl. tractors/EV)`);
     seenBrands.add(theme.clusterTitle);
   }
-  assert.equal(seenBrands.size, 23, 'Every car should have a unique OEM cluster theme');
+  assert.equal(seenBrands.size, 35, 'Every car should have a unique OEM cluster theme');
 });
 
 test('detectMobileTouchDevice returns false on desktop PCs and true on phones/tablets', () => {
@@ -1010,6 +1034,883 @@ test('Settings key conflict detection & AES-GCM save transfer round-trip + wrong
   }
 });
 
+test('Full-throttle steering on race preset stays planted and turns accurately both left and right', () => {
+  const flatTrack = {
+    ...TRACK_CATALOG.parking_galeria,
+    roadWidth: 200,
+    obstacles: [],
+    controlPoints: [
+      { x: 0, y: 0, z: 0 },
+      { x: 400, y: 0, z: 0 },
+      { x: 800, y: 0, z: 0 },
+      { x: 800, y: 0, z: 400 },
+      { x: 400, y: 0, z: 400 },
+      { x: 0, y: 0, z: 400 },
+    ],
+  };
+  const spline = buildTrackSpline(flatTrack);
+  const stats = computeCarStats('bmw_e39', createEmptyBuild('RWD'), 'sandbox', DEFAULT_GIERKOWOZ_SANDBOX);
 
+  for (const speedKmh of [100, 160]) {
+    for (const steerDir of [-1, 1] as const) {
+      const car = createInitialVehicleState(spline, stats);
+      const startHeading = car.heading;
+      const vMs = speedKmh / 3.6;
+      car.vx = Math.cos(car.heading) * vMs;
+      car.vz = Math.sin(car.heading) * vMs;
+      car.gear = speedKmh >= 140 ? 4 : 3;
 
+      let peakSlipDeg = 0;
+      for (let i = 0; i < Math.round(2.0 / FIXED_PHYSICS_DT); i++) {
+        stepVehiclePhysics(
+          car,
+          stats,
+          { ...emptyInputs, throttle: 1, steer: steerDir },
+          flatTrack,
+          spline,
+          'auto',
+          'race',
+          FIXED_PHYSICS_DT,
+          i * FIXED_PHYSICS_DT,
+          false,
+        );
+        const f = car.vx * Math.cos(car.heading) + car.vz * Math.sin(car.heading);
+        const l = -car.vx * Math.sin(car.heading) + car.vz * Math.cos(car.heading);
+        peakSlipDeg = Math.max(peakSlipDeg, Math.abs((Math.atan2(l, Math.abs(f) + 0.1) * 180) / Math.PI));
+      }
 
+      const dH = car.heading - startHeading;
+      assert.ok(steerDir > 0 ? dH > 0.25 : dH < -0.25, `steer=${steerDir} at ${speedKmh} km/h should turn clearly, dH=${dH.toFixed(3)}`);
+      assert.ok(peakSlipDeg < 12, `Race cornering at ${speedKmh} km/h must stay planted (<12° slip), got ${peakSlipDeg.toFixed(1)}°`);
+    }
+  }
+});
+
+test('Panic braking while steering stays stable without auto-reverse, and standstill reverse shifts cleanly', () => {
+  const flatTrack = {
+    ...TRACK_CATALOG.parking_galeria,
+    roadWidth: 200,
+    obstacles: [],
+    controlPoints: [
+      { x: 0, y: 0, z: 0 },
+      { x: 400, y: 0, z: 0 },
+      { x: 800, y: 0, z: 0 },
+      { x: 800, y: 0, z: 400 },
+      { x: 400, y: 0, z: 400 },
+      { x: 0, y: 0, z: 400 },
+    ],
+  };
+  const spline = buildTrackSpline(flatTrack);
+  const gtiStats = computeCarStats('golf_5_gti', createEmptyBuild('FWD'), 'sandbox', DEFAULT_GIERKOWOZ_SANDBOX);
+  const car = createInitialVehicleState(spline, gtiStats);
+  const vMs = 150 / 3.6;
+  car.vx = Math.cos(car.heading) * vMs;
+  car.vz = Math.sin(car.heading) * vMs;
+  car.gear = 4;
+
+  let peakSlipDeg = 0;
+  let everReversedAtSpeed = false;
+  for (let i = 0; i < Math.round(2.0 / FIXED_PHYSICS_DT); i++) {
+    stepVehiclePhysics(
+      car,
+      gtiStats,
+      { ...emptyInputs, brake: 1, steer: 0.7 },
+      flatTrack,
+      spline,
+      'auto',
+      'race',
+      FIXED_PHYSICS_DT,
+      i * FIXED_PHYSICS_DT,
+      false,
+    );
+    const spd = Math.hypot(car.vx, car.vz) * 3.6;
+    if (spd > 20 && car.gear === -1) everReversedAtSpeed = true;
+    const f = car.vx * Math.cos(car.heading) + car.vz * Math.sin(car.heading);
+    const l = -car.vx * Math.sin(car.heading) + car.vz * Math.cos(car.heading);
+    peakSlipDeg = Math.max(peakSlipDeg, Math.abs((Math.atan2(l, Math.abs(f) + 0.1) * 180) / Math.PI));
+  }
+  assert.equal(everReversedAtSpeed, false, 'Auto gearbox must never engage reverse while braking at speed');
+  assert.ok(peakSlipDeg < 26, `Panic braking + steer must not spin out (<26°), got ${peakSlipDeg.toFixed(1)}°`);
+
+  // From standstill, holding brake engages reverse and throttle returns to 1st
+  const revCar = createInitialVehicleState(spline, gtiStats);
+  for (let i = 0; i < Math.round(1.0 / FIXED_PHYSICS_DT); i++) {
+    stepVehiclePhysics(revCar, gtiStats, { ...emptyInputs, brake: 1 }, flatTrack, spline, 'auto', 'race', FIXED_PHYSICS_DT, i * FIXED_PHYSICS_DT, false);
+  }
+  assert.equal(revCar.gear, -1);
+  assert.ok(Math.hypot(revCar.vx, revCar.vz) * 3.6 > 10, 'Holding brake from standstill should reverse smoothly');
+  for (let i = 0; i < Math.round(1.5 / FIXED_PHYSICS_DT); i++) {
+    stepVehiclePhysics(revCar, gtiStats, { ...emptyInputs, throttle: 1 }, flatTrack, spline, 'auto', 'race', FIXED_PHYSICS_DT, 1 + i * FIXED_PHYSICS_DT, false);
+  }
+  assert.ok(revCar.gear >= 1, 'Pressing throttle from reverse should shift back to forward gear');
+});
+
+test('Sandbox Gierkowóz 10,000 HP with 3.5x grip stays numerically stable during high-speed cornering', () => {
+  const flatTrack = {
+    ...TRACK_CATALOG.parking_galeria,
+    roadWidth: 260,
+    obstacles: [],
+    controlPoints: [
+      { x: 0, y: 0, z: 0 },
+      { x: 500, y: 0, z: 0 },
+      { x: 1000, y: 0, z: 0 },
+      { x: 1000, y: 0, z: 500 },
+      { x: 500, y: 0, z: 500 },
+      { x: 0, y: 0, z: 500 },
+    ],
+  };
+  const spline = buildTrackSpline(flatTrack);
+  const stats = computeCarStats('gierkowoz', createEmptyBuild('RWD'), 'sandbox', {
+    ...DEFAULT_GIERKOWOZ_SANDBOX,
+    horsepower: 10000,
+    torqueNm: 15000,
+    gripMultiplier: 3.5,
+  });
+  const car = createInitialVehicleState(spline, stats);
+  car.vx = Math.cos(car.heading) * (200 / 3.6);
+  car.vz = Math.sin(car.heading) * (200 / 3.6);
+  car.gear = 3;
+
+  for (let i = 0; i < Math.round(2.0 / FIXED_PHYSICS_DT); i++) {
+    stepVehiclePhysics(car, stats, { ...emptyInputs, throttle: 0.6, steer: 1 }, flatTrack, spline, 'auto', 'race', FIXED_PHYSICS_DT, i * FIXED_PHYSICS_DT, false);
+    assert.ok(Number.isFinite(car.vx) && Number.isFinite(car.vz) && Number.isFinite(car.angularVel));
+  }
+  const f = car.vx * Math.cos(car.heading) + car.vz * Math.sin(car.heading);
+  const l = -car.vx * Math.sin(car.heading) + car.vz * Math.cos(car.heading);
+  const slipDeg = Math.abs((Math.atan2(l, Math.abs(f) + 0.1) * 180) / Math.PI);
+  assert.ok(slipDeg < 12, `High-grip 10k HP Gierkowóz should stay planted (<12° slip), got ${slipDeg.toFixed(1)}°`);
+});
+
+test('RWD drift initiates with handbrake, holds cleanly on countersteer, and straightens on release', () => {
+  const flatTrack = {
+    ...TRACK_CATALOG.parking_galeria,
+    roadWidth: 200,
+    obstacles: [],
+    controlPoints: [
+      { x: 0, y: 0, z: 0 },
+      { x: 400, y: 0, z: 0 },
+      { x: 800, y: 0, z: 0 },
+      { x: 800, y: 0, z: 400 },
+      { x: 400, y: 0, z: 400 },
+      { x: 0, y: 0, z: 400 },
+    ],
+  };
+  const spline = buildTrackSpline(flatTrack);
+  const stats = computeCarStats('toyota_gt86', createEmptyBuild('RWD'), 'sandbox', DEFAULT_GIERKOWOZ_SANDBOX);
+  const car = createInitialVehicleState(spline, stats);
+  car.vx = Math.cos(car.heading) * (68 / 3.6);
+  car.vz = Math.sin(car.heading) * (68 / 3.6);
+  car.gear = 2;
+
+  // 1) Initiate + hold with countersteer
+  let maxHeldSlip = 0;
+  for (let i = 0; i < Math.round(2.4 / FIXED_PHYSICS_DT); i++) {
+    const t = i * FIXED_PHYSICS_DT;
+    stepVehiclePhysics(
+      car,
+      stats,
+      { ...emptyInputs, throttle: 0.85, steer: t < 0.9 ? 0.85 : -0.5 },
+      flatTrack,
+      spline,
+      'auto',
+      'drift',
+      FIXED_PHYSICS_DT,
+      t,
+      false,
+    );
+    if (t >= 1.1 && t <= 2.3) {
+      const f = car.vx * Math.cos(car.heading) + car.vz * Math.sin(car.heading);
+      const l = -car.vx * Math.sin(car.heading) + car.vz * Math.cos(car.heading);
+      maxHeldSlip = Math.max(maxHeldSlip, Math.abs((Math.atan2(l, Math.abs(f) + 0.1) * 180) / Math.PI));
+    }
+  }
+  assert.ok(maxHeldSlip >= 22 && maxHeldSlip <= 68, `Expected controllable held drift angle 22°-68°, got ${maxHeldSlip.toFixed(1)}°`);
+
+  // 2) Release steering + gentle throttle must straighten out cleanly
+  for (let i = 0; i < Math.round(1.8 / FIXED_PHYSICS_DT); i++) {
+    stepVehiclePhysics(
+      car,
+      stats,
+      { ...emptyInputs, throttle: 0.5, steer: 0 },
+      flatTrack,
+      spline,
+      'auto',
+      'drift',
+      FIXED_PHYSICS_DT,
+      2.4 + i * FIXED_PHYSICS_DT,
+      false,
+    );
+  }
+  const f = car.vx * Math.cos(car.heading) + car.vz * Math.sin(car.heading);
+  const l = -car.vx * Math.sin(car.heading) + car.vz * Math.cos(car.heading);
+  const endSlipDeg = Math.abs((Math.atan2(l, Math.abs(f) + 0.1) * 180) / Math.PI);
+  assert.ok(endSlipDeg < 6, `Expected drift exit to straighten (<6°), got ${endSlipDeg.toFixed(1)}°`);
+  assert.ok(Math.abs(car.angularVel) < 0.2, `Expected angularVel settled (<0.2), got ${car.angularVel.toFixed(2)}`);
+});
+
+test('Unbroken race barrier prevents tunneling and fender clipping past the visible rail face', () => {
+  const track = TRACK_CATALOG.pierzchaly_ring;
+  const spline = buildTrackSpline(track, 16);
+  const stats = computeCarStats('golf_5_gti', createEmptyBuild('FWD'), 'campaign', DEFAULT_GIERKOWOZ_SANDBOX);
+  const car = createInitialVehicleState(spline, stats, 10, 0);
+  const s = spline.samples[10];
+
+  // Place car past the old +2.4m tunnel hole while sliding gently outward (below shatter threshold)
+  const farOutOffset = spline.halfWidth + 5.8;
+  car.x = s.x + s.rx * farOutOffset;
+  car.z = s.z + s.rz * farOutOffset;
+  car.vx = s.rx * 6.0;
+  car.vz = s.rz * 6.0;
+
+  stepVehiclePhysics(car, stats, emptyInputs, track, spline, 'auto', 'race', FIXED_PHYSICS_DT, 0.5, false);
+
+  const infoAfter = findClosestOnTrack(spline, car.x, car.z, false, car.sampleIndex);
+  const seg = resolveContinuousBarrierSegmentCheck(spline, car.x, car.z, infoAfter.sampleIndex, 1);
+  const signedOutDist = (car.x - seg.closestX) * seg.nx + (car.z - seg.closestZ) * seg.nz;
+  assert.ok(
+    signedOutDist < -0.9,
+    `Expected unbroken barrier to clamp car body inside visible rail face, got signedOutDist=${signedOutDist.toFixed(2)}m`,
+  );
+  assert.equal(car.brokenBarriers.size, 0, 'Gentle push must not shatter the barrier');
+});
+
+test('Drift arena enforces continuous segment-exact collision against visible concrete Jersey barriers', () => {
+  const track = TRACK_CATALOG.parking_bestia_home;
+  const spline = buildTrackSpline(track, 16);
+  const stats = computeCarStats('bmw_e39', createEmptyBuild('RWD'), 'sandbox', DEFAULT_GIERKOWOZ_SANDBOX);
+  const car = createInitialVehicleState(spline, stats, 10, 0);
+  const s = spline.samples[10];
+
+  car.x = s.x + s.rx * (spline.halfWidth + 10.5);
+  car.z = s.z + s.rz * (spline.halfWidth + 10.5);
+  car.vx = s.rx * 12.0;
+  car.vz = s.rz * 12.0;
+
+  stepVehiclePhysics(car, stats, emptyInputs, track, spline, 'auto', 'drift', FIXED_PHYSICS_DT, 0.5, false);
+
+  const infoAfter = findClosestOnTrack(spline, car.x, car.z, false, car.sampleIndex);
+  const seg = resolveContinuousBarrierSegmentCheck(spline, car.x, car.z, infoAfter.sampleIndex, 1);
+  const signedOutDist = (car.x - seg.closestX) * seg.nx + (car.z - seg.closestZ) * seg.nz;
+  assert.ok(
+    signedOutDist < -1.0,
+    `Expected drift concrete barrier to hold car cleanly inside wall face, got signedOutDist=${signedOutDist.toFixed(2)}m`,
+  );
+});
+
+test('FWD Golf 5 GTI carves sharply and stays planted at 140 and 180 km/h under full throttle', () => {
+  const wideTrack = {
+    ...TRACK_CATALOG.pierzchaly_ring,
+    roadWidth: 160,
+    controlPoints: [
+      { x: 0, y: 0, z: 0 },
+      { x: 600, y: 0, z: 0 },
+      { x: 1200, y: 0, z: 0 },
+      { x: 1200, y: 0, z: 600 },
+      { x: 0, y: 0, z: 600 },
+    ],
+  };
+  const spline = buildTrackSpline(wideTrack, 16);
+  const stats = computeCarStats('golf_5_gti', createEmptyBuild('FWD'), 'campaign', DEFAULT_GIERKOWOZ_SANDBOX);
+
+  for (const kmh of [140, 180]) {
+    const car = createInitialVehicleState(spline, stats, 2, 0);
+    const vMs = kmh / 3.6;
+    car.vx = Math.cos(car.heading) * vMs;
+    car.vz = Math.sin(car.heading) * vMs;
+    car.gear = kmh === 140 ? 3 : 4;
+    const startH = car.heading;
+    let maxSlipDeg = 0;
+
+    for (let i = 0; i < Math.round(1.5 / FIXED_PHYSICS_DT); i++) {
+      stepVehiclePhysics(
+        car,
+        stats,
+        { ...emptyInputs, throttle: 1, steer: 1 },
+        wideTrack,
+        spline,
+        'auto',
+        'race',
+        FIXED_PHYSICS_DT,
+        i * FIXED_PHYSICS_DT,
+        false,
+      );
+      const f = car.vx * Math.cos(car.heading) + car.vz * Math.sin(car.heading);
+      const l = -car.vx * Math.sin(car.heading) + car.vz * Math.cos(car.heading);
+      maxSlipDeg = Math.max(maxSlipDeg, Math.abs((Math.atan2(l, Math.abs(f) + 0.35) * 180) / Math.PI));
+    }
+
+    const turnedDeg = ((car.heading - startH) * 180) / Math.PI;
+    assert.ok(turnedDeg >= 24, `FWD @ ${kmh}km/h should turn >=24° in 1.5s, got ${turnedDeg.toFixed(1)}°`);
+    assert.ok(maxSlipDeg < 16, `FWD @ ${kmh}km/h should stay planted (<16° slip), got ${maxSlipDeg.toFixed(1)}°`);
+  }
+});
+
+test('AI rivals use real difficulty-tier vehicles with independent stats and skill scaling', () => {
+  const track = TRACK_CATALOG.pierzchaly_ring;
+  const spline = buildTrackSpline(track, 16);
+
+  const lv1Pool = getRivalCarPoolForDifficulty(1, 'bugatti_veyron');
+  const lv4Pool = getRivalCarPoolForDifficulty(4, 'fiat_126p');
+  const lv8Pool = getRivalCarPoolForDifficulty(8, 'fiat_126p');
+
+  // Even if player drives a Veyron on Lv 1, rivals must still be weak "gruz" cars!
+  assert.ok(lv1Pool.every((id) => CAR_CATALOG[id].carClass === 'gruz'));
+  assert.ok(lv8Pool.some((id) => CAR_CATALOG[id].carClass === 'hyper'));
+
+  const lv1Rivals = createAiRivals(spline, 1, ['Marek', 'Kasia', 'Piotr'], lv1Pool);
+  const lv4Rivals = createAiRivals(spline, 4, ['Marek', 'Kasia', 'Piotr'], lv4Pool);
+  const lv8Rivals = createAiRivals(spline, 8, ['Marek', 'Kasia', 'Piotr'], lv8Pool);
+
+  const avg = (arr: number[]) => arr.reduce((a, b) => a + b, 0) / Math.max(1, arr.length);
+  const lv1AvgKmh = avg(lv1Rivals.map((r) => r.basePaceMs)) * 3.6;
+  const lv4AvgKmh = avg(lv4Rivals.map((r) => r.basePaceMs)) * 3.6;
+  const lv8AvgKmh = avg(lv8Rivals.map((r) => r.basePaceMs)) * 3.6;
+  const lv1AvgRating = avg(lv1Rivals.map((r) => r.rating ?? 0));
+  const lv8AvgRating = avg(lv8Rivals.map((r) => r.rating ?? 0));
+
+  assert.ok(lv1AvgKmh < 145, `Lv 1 gruz bots should stay slow (<145 km/h), got ${lv1AvgKmh.toFixed(1)} km/h`);
+  assert.ok(lv4AvgKmh > lv1AvgKmh + 50 && lv8AvgKmh > lv4AvgKmh + 90, `Tier pace ladder must climb sharply: Lv1=${lv1AvgKmh.toFixed(0)}, Lv4=${lv4AvgKmh.toFixed(0)}, Lv8=${lv8AvgKmh.toFixed(0)}`);
+  assert.ok(lv8AvgRating > lv1AvgRating * 3, `Lv 8 rating must crush Lv 1 rating: Lv1=${lv1AvgRating.toFixed(0)}, Lv8=${lv8AvgRating.toFixed(0)}`);
+
+  const testBot = { ...lv1Rivals[0] };
+  for (let i = 0; i < 600; i++) {
+    stepAiRival(testBot, spline, track, 2.0, 1 / 60, i / 60, false);
+  }
+  assert.ok(
+    testBot.speedMs <= testBot.basePaceMs * testBot.skillFactor + 0.25,
+    `Lv 1 bot must not rubberband past its base pace, got ${(testBot.speedMs * 3.6).toFixed(1)} km/h`,
+  );
+});
+
+test('Car rating system (1..9999) ranks vehicles accurately and caps 10,000 HP Gierkowóz at 9999', () => {
+  const maluch = computeCarRating(computeCarStats('fiat_126p', createEmptyBuild('RWD'), 'sandbox', DEFAULT_GIERKOWOZ_SANDBOX));
+  const gti = computeCarRating(computeCarStats('golf_5_gti', createEmptyBuild('FWD'), 'sandbox', DEFAULT_GIERKOWOZ_SANDBOX));
+  const supra = computeCarRating(computeCarStats('toyota_supra_mk4', createEmptyBuild('RWD'), 'sandbox', DEFAULT_GIERKOWOZ_SANDBOX));
+  const veyron = computeCarRating(computeCarStats('bugatti_veyron', createEmptyBuild('AWD'), 'sandbox', DEFAULT_GIERKOWOZ_SANDBOX));
+  const husar = computeCarRating(computeCarStats('husar_x', createEmptyBuild('AWD'), 'sandbox', DEFAULT_GIERKOWOZ_SANDBOX));
+  const gierk10k = computeCarRating(
+    computeCarStats('gierkowoz', createEmptyBuild('RWD'), 'sandbox', {
+      ...DEFAULT_GIERKOWOZ_SANDBOX,
+      horsepower: 10000,
+      torqueNm: 15000,
+      massKg: 800,
+      gripMultiplier: 2.5,
+      aeroDownforce: 3.0,
+    }),
+  );
+
+  assert.ok(maluch >= 1 && maluch < gti, `Expected 1 <= Maluch (${maluch}) < GTI (${gti})`);
+  assert.ok(gti < supra && supra < veyron && veyron < husar, `Expected GTI (${gti}) < Supra (${supra}) < Veyron (${veyron}) < Husar (${husar})`);
+  assert.equal(gierk10k, MAX_CAR_RATING, `Expected 10,000 HP Gierkowóz rating to hit cap ${MAX_CAR_RATING}, got ${gierk10k}`);
+
+  // All 23 vehicles stay strictly inside [1, 9999]
+  for (const id of CAR_ORDER) {
+    const r = computeCarRating(computeCarStats(id, createEmptyBuild(CAR_CATALOG[id].defaultDrivetrain), 'sandbox', DEFAULT_GIERKOWOZ_SANDBOX));
+    assert.ok(r >= 1 && r <= MAX_CAR_RATING, `${id} rating out of bounds: ${r}`);
+  }
+});
+
+test('Rating payout multiplier enforces +15% fair threshold, 0.5x penalty at +50%, and +1% bonus per 1% weaker', () => {
+  // Equal & within +15% fair zone -> exact 1.0x
+  assert.equal(computeRatingPayoutMultiplier(1000, 1000).multiplier, 1.0);
+  assert.equal(computeRatingPayoutMultiplier(1150, 1000).multiplier, 1.0);
+  assert.equal(computeRatingPayoutMultiplier(1150, 1000).tier, 'fair');
+
+  // +50% and +300% overpowered -> exact 0.5x half payout
+  assert.equal(computeRatingPayoutMultiplier(1500, 1000).multiplier, 0.5);
+  assert.equal(computeRatingPayoutMultiplier(4000, 1000).multiplier, 0.5);
+  assert.equal(computeRatingPayoutMultiplier(4000, 1000).tier, 'penalty');
+
+  // Midpoint (+32.5%) between +15% and +50% -> ~0.75x
+  const mid = computeRatingPayoutMultiplier(1325, 1000);
+  assert.ok(Math.abs(mid.multiplier - 0.75) < 0.01, `Expected midpoint ~0.75, got ${mid.multiplier}`);
+
+  // Weaker car: -30% => +30% bonus (1.30x), -80% => +80% bonus (1.80x)
+  const w30 = computeRatingPayoutMultiplier(700, 1000);
+  assert.equal(w30.multiplier, 1.3);
+  assert.equal(w30.tier, 'bonus');
+  const w80 = computeRatingPayoutMultiplier(200, 1000);
+  assert.equal(w80.multiplier, 1.8);
+  assert.equal(w80.tier, 'bonus');
+
+  // Verify computeRaceReward multiplies cash correctly while leaving XP unchanged
+  const prog = createInitialProgress();
+  const baseR = computeRaceReward('pierzchaly_ring', 1, 1, false, prog, 1.0);
+  const halfR = computeRaceReward('pierzchaly_ring', 1, 1, false, prog, 0.5);
+  const bonusR = computeRaceReward('pierzchaly_ring', 1, 1, false, prog, 1.5);
+  assert.equal(halfR.cash, Math.round(baseR.cash * 0.5));
+  assert.equal(bonusR.cash, Math.round(baseR.cash * 1.5));
+  assert.equal(halfR.xp, baseR.xp);
+});
+
+test('AI rivals and Boss Gierek count full laps accurately and never finish early after crossing the start line', () => {
+  const track = TRACK_CATALOG.pierzchaly_ring;
+  const spline = buildTrackSpline(track, 16);
+  const rivals = createAiRivals(spline, 4, ['Marek', 'Kasia', 'Piotr'], getRivalCarPoolForDifficulty(4, 'golf_5_gti'));
+  const boss = createBossGierekRival(spline);
+
+  for (const r of [...rivals, boss]) {
+    assert.equal(r.lap, 1, `${r.name} must start on lap 1`);
+    assert.equal(r.passedMidLap, false, `${r.name} must start with passedMidLap=false`);
+    assert.ok(r.totalProgress < 0, `${r.name} starts just behind the start line so totalProgress < 0, got ${r.totalProgress}`);
+  }
+
+  // Step a fast rival around the entire race track and record lap transitions
+  const bot = { ...rivals[0] };
+  const lapTransitions: Array<{ time: number; lap: number; t: number; totalProgress: number }> = [];
+  let lastLap = bot.lap;
+  let lastProgress = bot.totalProgress;
+
+  for (let i = 0; i < 60 * 180 && !bot.finished; i++) {
+    const simTime = 1.0 + i * (1 / 60);
+    stepAiRival(bot, spline, track, 2.0, 1 / 60, simTime, false);
+    if (simTime > 1.5 && bot.lap === lastLap) {
+      assert.ok(
+        bot.totalProgress >= lastProgress - 0.06,
+        `totalProgress must stay monotonic (prev=${lastProgress.toFixed(3)}, cur=${bot.totalProgress.toFixed(3)})`,
+      );
+    }
+    if (bot.lap !== lastLap) {
+      lapTransitions.push({ time: simTime, lap: bot.lap, t: bot.lastT, totalProgress: bot.totalProgress });
+      lastLap = bot.lap;
+    }
+    lastProgress = bot.totalProgress;
+  }
+
+  assert.equal(bot.finished, true, 'Bot should finish the race within 180s simulation');
+  assert.ok(
+    lapTransitions.length === track.laps,
+    `Expected exactly ${track.laps} lap transitions (1->2->3->finish), got ${lapTransitions.length}: ${JSON.stringify(lapTransitions)}`,
+  );
+  // First lap transition cannot occur in the first 5 seconds crossing start line
+  assert.ok(lapTransitions[0].time > 5.0, `Bot jumped from lap 1 to lap 2 too early at t=${lapTransitions[0].time.toFixed(2)}s`);
+  // Every lap must take at least 10 seconds
+  for (let i = 1; i < lapTransitions.length; i++) {
+    const lapDur = lapTransitions[i].time - lapTransitions[i - 1].time;
+    assert.ok(lapDur > 10.0, `Lap ${i + 1} duration too short: ${lapDur.toFixed(2)}s`);
+  }
+  assert.ok(bot.lap > track.laps, `Finished bot lap counter should exceed ${track.laps}, got ${bot.lap}`);
+});
+
+test('Rating letter classes map cleanly to F, E, D, C, B, A, S, X and Z for >= 9900', () => {
+  const cases: Array<[number, string]> = [
+    [1, 'F'],
+    [350, 'F'],
+    [499, 'F'],
+    [500, 'E'],
+    [649, 'E'],
+    [650, 'D'],
+    [849, 'D'],
+    [850, 'C'],
+    [1099, 'C'],
+    [1100, 'B'],
+    [1699, 'B'],
+    [1700, 'A'],
+    [2299, 'A'],
+    [2300, 'S'],
+    [4499, 'S'],
+    [4500, 'X'],
+    [9899, 'X'],
+    [9900, 'Z'],
+    [9999, 'Z'],
+  ];
+
+  for (const [rating, expected] of cases) {
+    const tier = getRatingTierInfo(rating);
+    assert.equal(tier.code, expected, `Rating ${rating} should be class ${expected}, got ${tier.code}`);
+  }
+});
+
+test('Manual clutch-kick produces burnout wheelspin from standstill and initiates RWD drift without handbrake', () => {
+  const wideTrack = {
+    ...TRACK_CATALOG.parking_galeria,
+    roadWidth: 220,
+    obstacles: [],
+    controlPoints: [
+      { x: 0, y: 0, z: 0 },
+      { x: 500, y: 0, z: 0 },
+      { x: 1000, y: 0, z: 0 },
+      { x: 1000, y: 0, z: 500 },
+      { x: 500, y: 0, z: 500 },
+      { x: 0, y: 0, z: 500 },
+    ],
+  };
+  const spline = buildTrackSpline(wideTrack);
+  const stats = computeCarStats('bmw_e39', createEmptyBuild('RWD'), 'sandbox', DEFAULT_GIERKOWOZ_SANDBOX);
+
+  // 1) Standstill clutch-kick burnout in manual mode
+  const launchCar = createInitialVehicleState(spline, stats);
+  launchCar.gear = 1;
+  launchCar.rpm = stats.idleRpm;
+  const startWheelAngle = launchCar.wheelSpinAngle;
+
+  // Hold clutch + full gas to build revs & clutchSlip
+  for (let i = 0; i < Math.round(0.45 / FIXED_PHYSICS_DT); i++) {
+    stepVehiclePhysics(
+      launchCar,
+      stats,
+      { ...emptyInputs, throttle: 1, clutch: true },
+      wideTrack,
+      spline,
+      'manual',
+      'drift',
+      FIXED_PHYSICS_DT,
+      i * FIXED_PHYSICS_DT,
+      false,
+    );
+  }
+  assert.ok(launchCar.rpm > stats.redlineRpm * 0.7, `Expected revs to build with clutch held, got ${launchCar.rpm.toFixed(0)} RPM`);
+  assert.ok(launchCar.clutchSlip > 0.5, `Expected clutchSlip > 0.5 after revving on clutch, got ${launchCar.clutchSlip.toFixed(2)}`);
+
+  // Dump clutch with full gas -> immediate wheelspin
+  let peakWheelSpin = 0;
+  for (let i = 0; i < Math.round(0.35 / FIXED_PHYSICS_DT); i++) {
+    stepVehiclePhysics(
+      launchCar,
+      stats,
+      { ...emptyInputs, throttle: 1, clutch: false },
+      wideTrack,
+      spline,
+      'manual',
+      'drift',
+      FIXED_PHYSICS_DT,
+      0.45 + i * FIXED_PHYSICS_DT,
+      false,
+    );
+    peakWheelSpin = Math.max(peakWheelSpin, launchCar.wheelSpinRatio);
+  }
+  assert.ok(peakWheelSpin > 0.35, `Expected strong wheelspin on manual clutch dump (>0.35), got ${peakWheelSpin.toFixed(2)}`);
+  assert.ok(launchCar.wheelSpinAngle - startWheelAngle > 8, `Expected driven wheels to spin noticeably during burnout`);
+
+  // 2) Rolling clutch-kick drift initiation in RWD manual mode (NO handbrake!)
+  const driftCar = createInitialVehicleState(spline, stats);
+  driftCar.gear = 2;
+  driftCar.vx = Math.cos(driftCar.heading) * (58 / 3.6);
+  driftCar.vz = Math.sin(driftCar.heading) * (58 / 3.6);
+  driftCar.rpm = 3800;
+
+  // Brief clutch press with gas + steering in
+  for (let i = 0; i < Math.round(0.28 / FIXED_PHYSICS_DT); i++) {
+    stepVehiclePhysics(
+      driftCar,
+      stats,
+      { ...emptyInputs, throttle: 1, clutch: true, steer: 0.7 },
+      wideTrack,
+      spline,
+      'manual',
+      'drift',
+      FIXED_PHYSICS_DT,
+      i * FIXED_PHYSICS_DT,
+      false,
+    );
+  }
+
+  // Dump clutch while steering (handbrake stays false!)
+  let peakSlipDeg = 0;
+  for (let i = 0; i < Math.round(0.85 / FIXED_PHYSICS_DT); i++) {
+    stepVehiclePhysics(
+      driftCar,
+      stats,
+      { ...emptyInputs, throttle: 1, clutch: false, steer: 0.7, handbrake: false },
+      wideTrack,
+      spline,
+      'manual',
+      'drift',
+      FIXED_PHYSICS_DT,
+      0.28 + i * FIXED_PHYSICS_DT,
+      false,
+    );
+    const f = driftCar.vx * Math.cos(driftCar.heading) + driftCar.vz * Math.sin(driftCar.heading);
+    const l = -driftCar.vx * Math.sin(driftCar.heading) + driftCar.vz * Math.cos(driftCar.heading);
+    peakSlipDeg = Math.max(peakSlipDeg, Math.abs((Math.atan2(l, Math.abs(f) + 0.1) * 180) / Math.PI));
+  }
+  assert.ok(peakSlipDeg >= 18, `Expected manual RWD clutch-kick to kick rear out into drift (>=18°), got ${peakSlipDeg.toFixed(1)}°`);
+});
+
+test('Gentle clutch-kick stays smooth and controllable on countersteer with zero violent fishtailing', () => {
+  const wideTrack = {
+    ...TRACK_CATALOG.parking_galeria,
+    roadWidth: 220,
+    obstacles: [],
+    controlPoints: [
+      { x: 0, y: 0, z: 0 },
+      { x: 400, y: 0, z: 0 },
+      { x: 800, y: 0, z: 0 },
+      { x: 800, y: 0, z: 400 },
+      { x: 400, y: 0, z: 400 },
+      { x: 0, y: 0, z: 400 },
+    ],
+  };
+  const spline = buildTrackSpline(wideTrack);
+  const stats = computeCarStats('toyota_gt86', createEmptyBuild('RWD'), 'sandbox', DEFAULT_GIERKOWOZ_SANDBOX);
+  const car = createInitialVehicleState(spline, stats);
+  car.gear = 2;
+  car.vx = Math.cos(car.heading) * (62 / 3.6);
+  car.vz = Math.sin(car.heading) * (62 / 3.6);
+  car.rpm = 3600;
+
+  // Quick gentle clutch tap (0.12s) with moderate throttle and turn-in
+  for (let i = 0; i < Math.round(0.12 / FIXED_PHYSICS_DT); i++) {
+    stepVehiclePhysics(
+      car,
+      stats,
+      { ...emptyInputs, throttle: 0.65, clutch: true, steer: 0.45 },
+      wideTrack,
+      spline,
+      'manual',
+      'drift',
+      FIXED_PHYSICS_DT,
+      i * FIXED_PHYSICS_DT,
+      false,
+    );
+  }
+
+  // Release clutch, gently countersteer while holding partial gas — must NOT snap violently left/right!
+  let peakAbsYaw = 0;
+  let yawSignFlips = 0;
+  let lastYawSign = 0;
+  for (let i = 0; i < Math.round(1.1 / FIXED_PHYSICS_DT); i++) {
+    const t = i * FIXED_PHYSICS_DT;
+    stepVehiclePhysics(
+      car,
+      stats,
+      { ...emptyInputs, throttle: 0.6, clutch: false, steer: t < 0.25 ? 0.45 : -0.35 },
+      wideTrack,
+      spline,
+      'manual',
+      'drift',
+      FIXED_PHYSICS_DT,
+      0.12 + t,
+      false,
+    );
+    peakAbsYaw = Math.max(peakAbsYaw, Math.abs(car.angularVel));
+    if (Math.abs(car.angularVel) > 0.35) {
+      const sgn = Math.sign(car.angularVel);
+      if (lastYawSign !== 0 && sgn !== lastYawSign) yawSignFlips++;
+      lastYawSign = sgn;
+    }
+  }
+  assert.ok(peakAbsYaw < 2.2, `Gentle clutch-kick must not snap violently (|omega| < 2.2 rad/s), got ${peakAbsYaw.toFixed(2)}`);
+  assert.ok(yawSignFlips <= 1, `Gentle clutch-kick countersteer must not fishtail repeatedly (<=1 sign flip), got ${yawSignFlips}`);
+});
+
+test('computeLiveRacePosition reflects true live track order including behind rivals and overtaking', () => {
+  const track = TRACK_CATALOG.pierzchaly_ring;
+  const spline = buildTrackSpline(track);
+  const stats = computeCarStats('fiat_126p', createEmptyBuild('RWD'), 'campaign', DEFAULT_GIERKOWOZ_SANDBOX);
+  const player = createInitialVehicleState(spline, stats, spline.samples.length - 6, -2.8);
+  const rivals = createAiRivals(spline, 1, ['Jan', 'Anna', 'Piotr', 'Ewa', 'Marek', 'Zofia', 'Tomasz'], ['fiat_126p']);
+
+  // Put player clearly behind all 7 rivals
+  player.totalProgress = 0.1;
+  rivals.forEach((r, i) => {
+    r.totalProgress = 0.2 + i * 0.05;
+  });
+  assert.equal(computeLiveRacePosition(player, rivals), 8);
+
+  // Player overtakes 4 rivals -> 4th place
+  player.totalProgress = 0.37;
+  assert.equal(computeLiveRacePosition(player, rivals), 4);
+
+  // Player leads everyone -> 1st place
+  player.totalProgress = 1.5;
+  assert.equal(computeLiveRacePosition(player, rivals), 1);
+
+  // If 1 rival already finished while player hasn't -> 2nd place
+  rivals[0].finished = true;
+  rivals[0].finishTimeSec = 50;
+  assert.equal(computeLiveRacePosition(player, rivals), 2);
+});
+
+test('XP perks catalog has 12 perks with tiered SP costs [1, 1, 2, 2, 3] and gameplay effects', () => {
+  assert.equal(XP_PERKS.length, 12);
+  assert.equal(getXpPerkUpgradeCost(0), 1);
+  assert.equal(getXpPerkUpgradeCost(1), 1);
+  assert.equal(getXpPerkUpgradeCost(2), 2);
+  assert.equal(getXpPerkUpgradeCost(3), 2);
+  assert.equal(getXpPerkUpgradeCost(4), 3);
+
+  const baseProg = createInitialProgress();
+  const baseStats = computeCarStats('bmw_e39', createEmptyBuild('RWD'), 'campaign', DEFAULT_GIERKOWOZ_SANDBOX, baseProg);
+  const maxedProg = {
+    ...baseProg,
+    xpPerks: {
+      ...baseProg.xpPerks,
+      engine_builder: 5,
+      feather_chassis: 5,
+      carbon_brakes: 5,
+      aero_master: 5,
+      offroad_specialist: 5,
+      clean_escape: 5,
+    },
+  };
+  const maxedStats = computeCarStats('bmw_e39', createEmptyBuild('RWD'), 'campaign', DEFAULT_GIERKOWOZ_SANDBOX, maxedProg);
+
+  assert.ok(maxedStats.horsepower > baseStats.horsepower, 'engine_builder must increase HP');
+  assert.ok(maxedStats.torqueNm > baseStats.torqueNm, 'engine_builder must increase torque');
+  assert.ok(maxedStats.massKg < baseStats.massKg, 'feather_chassis must reduce mass');
+  assert.ok(maxedStats.brakeForce > baseStats.brakeForce, 'carbon_brakes must boost brake force');
+  assert.ok(maxedStats.aeroDownforce > baseStats.aeroDownforce, 'aero_master must boost aero downforce');
+  assert.ok((maxedStats.offroadGripMult ?? 1) > 1.4, 'offroad_specialist must boost offroad/wet grip');
+  assert.ok((maxedStats.recoveryPenaltySec ?? 5) < 3, 'clean_escape must lower recovery time penalty');
+
+  const track = TRACK_CATALOG.pierzchaly_ring;
+  const spline = buildTrackSpline(track);
+  const car = createInitialVehicleState(spline, maxedStats);
+  recoverVehicleToTrack(car, maxedStats, track, spline, true);
+  assert.equal(car.penaltySec, maxedStats.recoveryPenaltySec);
+});
+
+test('Tracks unlock every 5 XP levels in Campaign and stay unlocked in Sandbox/Training', () => {
+  const expectedRaceLevels: Array<[keyof typeof TRACK_UNLOCK_LEVELS, number]> = [
+    ['pierzchaly_ring', 1],
+    ['hel_lagoon', 5],
+    ['nowa_huta_loop', 10],
+    ['katowice_spodek', 15],
+    ['autostrada_a4', 20],
+    ['tatry_morskie', 25],
+    ['nurburgring', 30],
+    ['zelbet_master', 35],
+  ];
+  for (const [id, lvl] of expectedRaceLevels) {
+    assert.equal(getTrackUnlockLevel(id), lvl, `${id} should unlock at level ${lvl}`);
+    assert.equal(isTrackUnlockedForMode(id, lvl, 'campaign'), true);
+    if (lvl > 1) {
+      assert.equal(isTrackUnlockedForMode(id, lvl - 1, 'campaign'), false);
+    }
+    assert.equal(isTrackUnlockedForMode(id, 1, 'sandbox'), true);
+    assert.equal(isTrackUnlockedForMode(id, 1, 'training'), true);
+  }
+  assert.equal(getTrackUnlockLevel('parking_bestia_home'), 1);
+  assert.equal(getTrackUnlockLevel('parking_galeria'), 5);
+  assert.equal(getTrackUnlockLevel('zelbet_track'), 10);
+  assert.equal(getTrackUnlockLevel('drift_academy'), 1);
+});
+
+test('Checkpoint fast-skip auto-fills intermediate sector and slow launch avoids false cut warning', () => {
+  const track = TRACK_CATALOG.pierzchaly_ring;
+  const spline = buildTrackSpline(track);
+  const stats = computeCarStats('golf_5_gti', createEmptyBuild('FWD'), 'campaign', DEFAULT_GIERKOWOZ_SANDBOX);
+
+  // 1) Slow launch (>6s) across start line on lap 1 must NOT trigger cut warning
+  const slowCar = createInitialVehicleState(spline, stats, spline.samples.length - 6, -2.8);
+  slowCar.totalProgress = slowCar.lastT - 1;
+  slowCar.lap = 1;
+  slowCar.sectorsCleared = [true, false, false, false, false, false, false, false];
+  slowCar.x = spline.samples[2].x;
+  slowCar.z = spline.samples[2].z;
+  stepVehiclePhysics(slowCar, stats, { ...emptyInputs, throttle: 1 }, track, spline, 'auto', 'race', 0.025, 9.0, false);
+  assert.equal(slowCar.cutWarning, false, 'Slow launch crossing start line must not trigger cut warning');
+
+  // 2) Skipping 1 sector forward at high speed auto-fills the skipped sector
+  const fastCar = createInitialVehicleState(spline, stats, 10, 0);
+  fastCar.sectorsCleared = [true, false, false, false, false, false, false, false];
+  const s2Sample = spline.samples[Math.floor(spline.samples.length * 0.27)];
+  fastCar.x = s2Sample.x;
+  fastCar.z = s2Sample.z;
+  fastCar.vx = s2Sample.tx * 45;
+  fastCar.vz = s2Sample.tz * 45;
+  stepVehiclePhysics(fastCar, stats, { ...emptyInputs, throttle: 1 }, track, spline, 'auto', 'race', 0.025, 10.0, false);
+  assert.equal(fastCar.sectorsCleared[1], true, 'Intermediate sector 1 should be auto-filled on fast transition 0 -> 2');
+  assert.equal(fastCar.sectorsCleared[2], true, 'Target sector 2 should be marked cleared');
+});
+
+test('Gamepad helpers detect Xbox and PlayStation controllers, return glyphs, and apply deadzone curve', () => {
+  assert.equal(detectGamepadBrand('Xbox 360 Controller (XInput STANDARD GAMEPAD)'), 'xbox');
+  assert.equal(detectGamepadBrand('DualSense Wireless Controller (STANDARD GAMEPAD Vendor: 054c)'), 'playstation');
+  assert.equal(detectGamepadBrand('Sony Interactive Entertainment Wireless Controller'), 'playstation');
+  assert.equal(detectGamepadBrand('Generic USB Gamepad'), 'generic');
+
+  assert.equal(getGamepadGlyphs('xbox').throttle, 'RT');
+  assert.equal(getGamepadGlyphs('xbox').handbrake, 'A');
+  assert.equal(getGamepadGlyphs('playstation').throttle, 'R2');
+  assert.equal(getGamepadGlyphs('playstation').handbrake, '✕');
+
+  assert.equal(applyStickDeadzone(0.05), 0);
+  assert.equal(applyStickDeadzone(-0.12), 0);
+  assert.equal(applyStickDeadzone(1.0), 1);
+  assert.equal(applyStickDeadzone(-1.0), -1);
+  assert.equal(applyStickDeadzone(0.55) > 0.3 && applyStickDeadzone(0.55) < 0.6, true);
+});
+
+test('Tire compounds (6 options) + separate grip upgrade scale up to +67% grip over base 1.33x multiplier', () => {
+  assert.equal(TIRE_COMPOUND_ORDER.length, 6);
+  const carId = 'porsche_911_gt3rs';
+  assert.equal(getMaxUpgradeLevelForCar(carId), 5);
+
+  const stockStreet = computeCarStats(
+    carId,
+    { ...createEmptyBuild('RWD'), tireCompound: 'street', upgrades: { ...createEmptyBuild('RWD').upgrades, tires: 0 } },
+    'campaign',
+    DEFAULT_GIERKOWOZ_SANDBOX,
+  );
+  const upgradedStreet = computeCarStats(
+    carId,
+    { ...createEmptyBuild('RWD'), tireCompound: 'street', upgrades: { ...createEmptyBuild('RWD').upgrades, tires: 5 } },
+    'campaign',
+    DEFAULT_GIERKOWOZ_SANDBOX,
+  );
+  const ratio = upgradedStreet.grip / stockStreet.grip;
+  assert.ok(Math.abs(ratio - 1.67) < 0.03, `Expected Lv5 tire upgrade = +67% grip, got ratio ${ratio.toFixed(3)}`);
+
+  const vintage = computeCarStats(
+    carId,
+    { ...createEmptyBuild('RWD'), tireCompound: 'vintage_allseason' },
+    'campaign',
+    DEFAULT_GIERKOWOZ_SANDBOX,
+  );
+  const slick = computeCarStats(
+    carId,
+    { ...createEmptyBuild('RWD'), tireCompound: 'slick' },
+    'campaign',
+    DEFAULT_GIERKOWOZ_SANDBOX,
+  );
+  assert.ok(slick.grip > stockStreet.grip && stockStreet.grip > vintage.grip);
+  assert.ok(TIRE_COMPOUND_CATALOG.drag.longMult > TIRE_COMPOUND_CATALOG.drift.longMult);
+});
+
+test('Renamed vehicles, 12 new vehicles, EV single-speed drive, compatible swaps, and progressive upgrade depth', () => {
+  assert.match(CAR_CATALOG.buda_20.name, /Seat Ibiza/i);
+  assert.match(CAR_CATALOG.wisla_coupe.name, /RAV4/i);
+  assert.match(CAR_CATALOG.sokol_gt.name, /F82/i);
+  assert.match(CAR_CATALOG.wilk_rs.name, /RS3/i);
+  assert.match(CAR_CATALOG.zmija_track.name, /S63/i);
+  assert.match(CAR_CATALOG.barka_6x6.name, /6x6/i);
+  assert.match(CAR_CATALOG.blysk_1000.name, /Rimac Nevera/i);
+  assert.match(CAR_CATALOG.husar_x.name, /Jesko/i);
+
+  // Starter cars have shallower upgrade cap than hypercars
+  assert.ok(getMaxUpgradeLevelForCar('fiat_126p') < getMaxUpgradeLevelForCar('ferrari_sf90'));
+  assert.equal(getMaxUpgradeLevelForCar('ferrari_sf90'), 5);
+
+  // Car-specific engine swap compatibility filtering
+  const ursusSwaps = getCompatibleEngineSwaps('ursus_c330');
+  const ferrariSwaps = getCompatibleEngineSwaps('ferrari_sf90');
+  assert.ok(ursusSwaps.length > 0 && ferrariSwaps.length > 0);
+  assert.notDeepEqual(ursusSwaps, ferrariSwaps, 'Different cars must offer tailored compatible engine swaps');
+
+  // Rimac Nevera EV single-speed drive: stays in gear 1 forward, reports isElectric & maxPowerKw
+  const rimacStats = computeCarStats('blysk_1000', createEmptyBuild('AWD'), 'sandbox', DEFAULT_GIERKOWOZ_SANDBOX);
+  assert.equal(rimacStats.isElectric, true);
+  assert.ok((rimacStats.maxPowerKw ?? 0) > 1000);
+
+  const track = TRACK_CATALOG.autostrada_a4;
+  const spline = buildTrackSpline(track);
+  const rimac = createInitialVehicleState(spline, rimacStats);
+  for (let i = 0; i < 60; i++) {
+    stepVehiclePhysics(
+      rimac,
+      rimacStats,
+      { ...emptyInputs, throttle: 1, shiftUpPressed: i === 20 },
+      track,
+      spline,
+      'manual',
+      'race',
+      0.03,
+      i * 0.03,
+      false,
+    );
+  }
+  assert.equal(rimac.gear, 1, 'EV single-speed drive must stay in gear 1 forward even with shiftUpPressed');
+  assert.ok(Math.hypot(rimac.vx, rimac.vz) * 3.6 > 120, 'Rimac Nevera should accelerate rapidly on single-speed EV drive');
+});

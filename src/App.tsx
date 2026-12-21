@@ -5,21 +5,27 @@ import { GarageModal } from './components/GarageModal';
 import { GaugesHUD } from './components/GaugesHUD';
 import { LeaderboardModal } from './components/LeaderboardModal';
 import { HubTab, MainHub } from './components/MainHub';
+import { MultiplayerModal } from './components/MultiplayerModal';
 import { SettingsModal } from './components/SettingsModal';
 import { TutorialModal } from './components/TutorialModal';
 import { XpPerksModal } from './components/XpPerksModal';
-import { CAR_CATALOG, CAR_ORDER, GIEREK_BOSS_PORTRAIT, MAX_DIFFICULTY, TRACK_CATALOG } from './game/catalog';
+import { CAR_CATALOG, getXpPerkUpgradeCost, GIEREK_BOSS_PORTRAIT, MAX_DIFFICULTY, TRACK_CATALOG } from './game/catalog';
+import { GamepadBrand } from './game/gamepad';
 import { useIsMobileDevice } from './game/mobileDetect';
+import { MultiplayerClient, MpConnectionStatus } from './game/multiplayer';
+import { computeCarStats } from './game/physics';
 import {
   applyRewardsToProgress,
   computeBossDuelReward,
   computeDriftReward,
   computeRaceReward,
   getAutoPresetForEvent,
+  isTrackUnlockedForMode,
   loadProgress,
   recordTrackLeaderboardResult,
   saveProgress,
 } from './game/progress';
+import { computeCarRating, getRatingTierInfo } from './game/rating';
 import { formatKeyCode } from './game/settings';
 import {
   AppScreen,
@@ -33,9 +39,12 @@ import {
   GameMode,
   GameSettings,
   LiveTelemetry,
+  MpPlayerPose,
+  MpRoomState,
   PlayerProgress,
   RunResultSnapshot,
   SandboxGierkowozTuning,
+  TireCompoundId,
   TouchControlState,
   TrackGhostRun,
   TrackId,
@@ -48,6 +57,16 @@ const CAMERA_CYCLE: CameraMode[] = ['third', 'first', 'top', 'far'];
 const INITIAL_TELEMETRY: LiveTelemetry = {
   carId: 'fiat_126p',
   horsepower: 24,
+  isElectric: false,
+  powerKw: 0,
+  maxPowerKw: 18,
+  regenPct: 0,
+  playerRating: 487,
+  avgRivalRating: 564,
+  ratingDiffPct: 0,
+  ratingPayoutMult: 1,
+  introCutsceneSec: 0,
+  introGridEntries: [],
   speedKmh: 0,
   rpm: 850,
   redlineRpm: 7000,
@@ -137,15 +156,31 @@ export default function App() {
   const [finishDriftTrigger, setFinishDriftTrigger] = useState<number>(0);
   const [recoverTriggerNonce, setRecoverTriggerNonce] = useState<number>(0);
   const [resetDrillNonce, setResetDrillNonce] = useState<number>(0);
+  const [skipIntroNonce, setSkipIntroNonce] = useState<number>(0);
 
   const [showTutorial, setShowTutorial] = useState<boolean>(false);
   const [showGarage, setShowGarage] = useState<boolean>(false);
   const [showXpPerks, setShowXpPerks] = useState<boolean>(false);
   const [showSettings, setShowSettings] = useState<boolean>(false);
   const [showLeaderboards, setShowLeaderboards] = useState<boolean>(false);
+  const [showMultiplayer, setShowMultiplayer] = useState<boolean>(false);
+
+  // Real-time WebSocket multiplayer state
+  const mpClientRef = useRef<MultiplayerClient | null>(null);
+  const mpRemotePosesRef = useRef<Record<string, MpPlayerPose>>({});
+  const [mpStatus, setMpStatus] = useState<MpConnectionStatus>('disconnected');
+  const [mpMyPlayerId, setMpMyPlayerId] = useState<string | null>(null);
+  const [mpRoom, setMpRoom] = useState<MpRoomState | null>(null);
+  const [mpError, setMpError] = useState<string | null>(null);
+  const [mpRaceActive, setMpRaceActive] = useState<boolean>(false);
 
   const [telemetry, setTelemetry] = useState<LiveTelemetry>(INITIAL_TELEMETRY);
   const [runResult, setRunResult] = useState<RunResultSnapshot | null>(null);
+  const [gamepadStatus, setGamepadStatus] = useState<{ connected: boolean; brand: GamepadBrand; name: string }>({
+    connected: false,
+    brand: 'generic',
+    name: '',
+  });
   const isMobileDevice = useIsMobileDevice();
   const touchInputRef = useRef<TouchControlState>({
     throttle: false,
@@ -164,6 +199,54 @@ export default function App() {
   useEffect(() => {
     saveProgress(progress);
   }, [progress]);
+
+  // Connect WebSocket client lazily when multiplayer modal opens or while in a room
+  useEffect(() => {
+    if (!showMultiplayer && !mpRoom && !mpRaceActive) return;
+    if (!mpClientRef.current) {
+      const client = new MultiplayerClient();
+      mpClientRef.current = client;
+      client.onStatusChange((st) => setMpStatus(st));
+      client.onEvent((evt) => {
+        if (evt.type === 'welcome') {
+          setMpMyPlayerId(evt.playerId);
+        } else if (evt.type === 'room:state') {
+          setMpRoom(evt.room);
+          if (evt.room.phase === 'lobby') {
+            setMpRaceActive(false);
+          }
+        } else if (evt.type === 'room:left') {
+          setMpRoom(null);
+          setMpRaceActive(false);
+          mpRemotePosesRef.current = {};
+        } else if (evt.type === 'room:error') {
+          setMpError(evt.message);
+        } else if (evt.type === 'race:started') {
+          mpRemotePosesRef.current = {};
+          setMpRoom(evt.room);
+          setMpError(null);
+          setShowMultiplayer(false);
+          setSelectedTrack(evt.room.trackId);
+          setIsBossDuel(false);
+          setMpRaceActive(true);
+          setScreen('playing');
+          setRunNonce((n) => n + 1);
+        } else if (evt.type === 'race:poses') {
+          const next = mpRemotePosesRef.current;
+          for (const p of evt.poses) {
+            next[p.playerId] = p;
+          }
+        }
+      });
+    }
+    mpClientRef.current.connect();
+  }, [showMultiplayer, mpRoom, mpRaceActive]);
+
+  useEffect(() => {
+    return () => {
+      mpClientRef.current?.disconnect();
+    };
+  }, []);
 
   useEffect(() => {
     const mapped = screen === 'hub' ? 'title' : screen;
@@ -194,42 +277,63 @@ export default function App() {
         }));
       }
       if (nextMode === 'campaign') {
-        const beaten = progress.campaignProgress[selectedTrack] || 0;
+        const trackSafe = isTrackUnlockedForMode(selectedTrack, progress.level, 'campaign')
+          ? selectedTrack
+          : TRACK_CATALOG[selectedTrack].eventType === 'drift'
+            ? 'parking_bestia_home'
+            : 'pierzchaly_ring';
+        if (trackSafe !== selectedTrack) {
+          setSelectedTrack(trackSafe);
+        }
+        const beaten = progress.campaignProgress[trackSafe] || 0;
         setDifficulty((d) => Math.min(MAX_DIFFICULTY, Math.min(d, Math.max(1, beaten + 1))));
       }
       if (nextMode === 'training' && hubTab === 'boss') {
         setHubTab('race');
       }
     },
-    [progress.selectedCar, progress.campaignProgress, selectedTrack, hubTab],
+    [progress.selectedCar, progress.campaignProgress, progress.level, selectedTrack, hubTab],
   );
 
   const handleLaunchRun = useCallback(() => {
+    if (mode === 'campaign' && !isTrackUnlockedForMode(selectedTrack, progress.level, mode)) {
+      return;
+    }
     if (document.activeElement instanceof HTMLElement) {
       document.activeElement.blur();
     }
     setIsBossDuel(false);
     setRunResult(null);
+    const track = TRACK_CATALOG[selectedTrack];
+    if (track.eventType === 'race' && mode !== 'training' && mode !== 'drift_tutorial') {
+      setTelemetry((t) => ({ ...t, introCutsceneSec: 4.4, introGridEntries: [] }));
+    } else {
+      setTelemetry((t) => ({ ...t, introCutsceneSec: 0, introGridEntries: [] }));
+    }
     setRunNonce((n) => n + 1);
     setScreen('playing');
-  }, []);
+  }, [selectedTrack, mode, progress.level]);
 
   const handleLaunchBossDuel = useCallback(() => {
+    if (mode === 'campaign' && !isTrackUnlockedForMode(selectedTrack, progress.level, mode)) {
+      return;
+    }
     if (document.activeElement instanceof HTMLElement) {
       document.activeElement.blur();
     }
     setIsBossDuel(true);
     setRunResult(null);
+    setTelemetry((t) => ({ ...t, introCutsceneSec: 4.4, introGridEntries: [] }));
     setRunNonce((n) => n + 1);
     setScreen('playing');
-  }, []);
+  }, [selectedTrack, mode, progress.level]);
 
   const handleEnterHub = useCallback(() => {
-    setScreen('hub');
-    if (!progress.tutorialCompleted) {
-      setShowTutorial(true);
+    if (document.activeElement instanceof HTMLElement) {
+      document.activeElement.blur();
     }
-  }, [progress.tutorialCompleted]);
+    setScreen('hub');
+  }, []);
 
   const handleCloseTutorial = useCallback(() => {
     setShowTutorial(false);
@@ -245,12 +349,17 @@ export default function App() {
 
       if (screen === 'title' && !typing && !showTutorial && (e.code === 'Enter' || e.code === 'Space')) {
         e.preventDefault();
-        handleEnterHub();
+        handleLaunchRun();
         return;
       }
 
       const bindings = progress.settings.keyBindings;
       if (screen === 'playing') {
+        if ((telemetry.introCutsceneSec ?? 0) > 0 && (e.code === 'Space' || e.code === 'Enter')) {
+          e.preventDefault();
+          setSkipIntroNonce((n) => n + 1);
+          return;
+        }
         if (e.code === 'Escape' || e.code === 'KeyP') {
           e.preventDefault();
           setScreen('paused');
@@ -277,7 +386,7 @@ export default function App() {
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [screen, showTutorial, showSettings, selectedTrack, mode, progress.settings.keyBindings, handleEnterHub]);
+  }, [screen, showTutorial, showSettings, selectedTrack, mode, progress.settings.keyBindings, telemetry.introCutsceneSec, handleLaunchRun]);
 
   const handleDrillCompleted = useCallback((drillId: DriftDrillId) => {
     setProgress((p) => {
@@ -358,15 +467,16 @@ export default function App() {
       let xpEarned = 0;
       let wonLevel = false;
 
+      const ratingMult = raw.ratingPayoutMult ?? 1;
       if (raw.isBossDuel) {
         const wonBoss = !raw.eliminated && raw.position === 1;
         const firstWin = !progress.bossGierekDefeated;
-        const r = computeBossDuelReward(wonBoss, firstWin, progress);
+        const r = computeBossDuelReward(wonBoss, firstWin, progress, ratingMult);
         cashEarned = r.cash;
         xpEarned = r.xp;
         wonLevel = wonBoss;
       } else if (raw.eventType === 'race') {
-        const r = computeRaceReward(raw.trackId, raw.difficulty, raw.position, raw.eliminated, progress);
+        const r = computeRaceReward(raw.trackId, raw.difficulty, raw.position, raw.eliminated, progress, ratingMult);
         cashEarned = r.cash;
         xpEarned = r.xp;
         wonLevel = r.won;
@@ -462,6 +572,29 @@ export default function App() {
       cash: p.cash - price,
       ownedCars: [...p.ownedCars, carId],
       selectedCar: carId,
+    }));
+  };
+
+  const handleSelectTireCompound = (
+    carId: CarId,
+    preset: BuildPresetType,
+    compound: TireCompoundId,
+    cost: number,
+  ) => {
+    if (mode === 'campaign' && progress.cash < cost) return;
+    setProgress((p) => ({
+      ...p,
+      cash: mode === 'campaign' ? p.cash - cost : p.cash,
+      carBuilds: {
+        ...p.carBuilds,
+        [carId]: {
+          ...p.carBuilds[carId],
+          [preset]: {
+            ...p.carBuilds[carId][preset],
+            tireCompound: compound,
+          },
+        },
+      },
     }));
   };
 
@@ -612,16 +745,59 @@ export default function App() {
   };
 
   const handleUpgradePerk = (perkId: XpPerkId) => {
-    if (progress.skillPoints < 1) return;
+    setProgress((p) => {
+      const currentLvl = p.xpPerks[perkId] || 0;
+      const cost = getXpPerkUpgradeCost(currentLvl);
+      if (currentLvl >= 5 || p.skillPoints < cost) return p;
+      return {
+        ...p,
+        skillPoints: p.skillPoints - cost,
+        xpPerks: {
+          ...p.xpPerks,
+          [perkId]: currentLvl + 1,
+        },
+      };
+    });
+  };
+
+  const handleCycleCamera = useCallback(() => {
+    setProgress((p) => {
+      const idx = CAMERA_CYCLE.indexOf(p.cameraMode);
+      return { ...p, cameraMode: CAMERA_CYCLE[(idx + 1) % CAMERA_CYCLE.length] };
+    });
+  }, []);
+
+  const handleToggleTransmission = useCallback(() => {
     setProgress((p) => ({
       ...p,
-      skillPoints: p.skillPoints - 1,
-      xpPerks: {
-        ...p.xpPerks,
-        [perkId]: (p.xpPerks[perkId] || 0) + 1,
-      },
+      transmissionMode: p.transmissionMode === 'auto' ? 'manual' : 'auto',
     }));
-  };
+  }, []);
+
+  const handleGamepadPause = useCallback(() => {
+    setScreen((prev) => (prev === 'playing' ? 'paused' : prev === 'paused' ? 'playing' : prev));
+  }, []);
+
+  const handleGamepadConfirm = useCallback(() => {
+    if (showSettings || showGarage || showXpPerks || showLeaderboards || showTutorial || showMultiplayer) return;
+    if (screen === 'title') {
+      handleLaunchRun();
+    } else if (screen === 'playing' && (telemetry.introCutsceneSec ?? 0) > 0) {
+      setSkipIntroNonce((n) => n + 1);
+    } else if (screen === 'paused') {
+      setScreen('playing');
+    }
+  }, [
+    showSettings,
+    showGarage,
+    showXpPerks,
+    showLeaderboards,
+    showTutorial,
+    showMultiplayer,
+    screen,
+    telemetry.introCutsceneSec,
+    handleLaunchRun,
+  ]);
 
   const handleUpdateSettings = (patch: Partial<GameSettings>) => {
     setProgress((p) => ({
@@ -655,52 +831,90 @@ export default function App() {
         finishDriftTrigger={finishDriftTrigger}
         recoverTriggerNonce={recoverTriggerNonce}
         resetDrillNonce={resetDrillNonce}
+        skipIntroNonce={skipIntroNonce}
         touchInputRef={touchInputRef}
+        multiplayerSession={
+          mpRaceActive && mpRoom
+            ? {
+                active: true,
+                roomCode: mpRoom.code,
+                myPlayerId: mpMyPlayerId,
+                remotePlayers: mpRoom.players,
+                remotePosesRef: mpRemotePosesRef,
+                onSendPose: (pose) => mpClientRef.current?.sendPose(pose),
+                onFinishMp: (finishTimeSec, penaltySec) => {
+                  mpClientRef.current?.sendFinish(finishTimeSec, penaltySec);
+                  setMpRaceActive(false);
+                },
+              }
+            : undefined
+        }
         onTelemetry={setTelemetry}
         onDrillCompleted={handleDrillCompleted}
         onSaveGhostRun={handleSaveGhostRun}
         onRunComplete={handleRunComplete}
+        onGamepadStatusChange={setGamepadStatus}
+        onGamepadPause={handleGamepadPause}
+        onGamepadConfirm={handleGamepadConfirm}
+        onCycleCamera={handleCycleCamera}
+        onToggleTransmission={handleToggleTransmission}
       />
 
       {/* TITLE SCREEN */}
       {screen === 'title' && (
         <div className="fixed inset-0 z-30 flex flex-col justify-between p-6 sm:p-10 pointer-events-none">
-          <div className="my-auto w-full max-w-[440px] pointer-events-auto bg-[#0b0e14]/94 border border-white/12 rounded-2xl p-6 sm:p-7 shadow-[0_24px_64px_rgba(0,0,0,0.68)]">
-            <div className="flex items-center justify-between gap-2 text-[11px] font-semibold uppercase tracking-[0.2em] text-[#94a3b8] mb-3">
-              <span className="text-[#f59e0b]">PADDOCK EDITION</span>
-              <span>{CAR_ORDER.length} POJAZDÓW · FIZYKA 4-KOŁOWA</span>
+          <div className="my-auto w-full max-w-[440px] pointer-events-auto zelbet-panel rounded-2xl overflow-hidden">
+            <div className="zelbet-hazard-bar h-1 w-full" />
+            <div className="p-6 sm:p-7">
+            <div className="flex items-center justify-between gap-2 text-[10px] font-semibold uppercase tracking-[0.18em] text-[#94a3b8] mb-3.5 whitespace-nowrap">
+              <span className="text-[#fbbf24]">ŻELBET EDITION</span>
+              {gamepadStatus.connected && (
+                <span className="text-[#4ade80] font-mono-tech">
+                  PAD: {gamepadStatus.brand === 'playstation' ? 'PLAYSTATION' : gamepadStatus.brand === 'xbox' ? 'XBOX' : 'GOTOWY'}
+                </span>
+              )}
             </div>
 
-            <svg viewBox="0 0 380 84" className="w-full max-w-[330px] h-auto" aria-label="Żelbet Racing">
-              <rect x="0" y="8" width="8" height="68" rx="2" fill="#f59e0b" />
+            <svg viewBox="0 0 420 92" className="w-full max-w-[355px] h-auto" aria-label="Eternite Racing">
+              <defs>
+                <linearGradient id="etnGold" x1="0" y1="0" x2="1" y2="1">
+                  <stop offset="0%" stopColor="#fde68a" />
+                  <stop offset="50%" stopColor="#f59e0b" />
+                  <stop offset="100%" stopColor="#ea580c" />
+                </linearGradient>
+                <linearGradient id="etnSteel" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stopColor="#ffffff" />
+                  <stop offset="100%" stopColor="#cbd5e1" />
+                </linearGradient>
+              </defs>
+              {/* Split-apex infinity chevron emblem */}
+              <polygon points="4,46 28,14 48,14 24,46 48,78 28,78" fill="url(#etnGold)" />
+              <polygon points="28,46 46,24 62,24 44,46 62,68 46,68" fill="#38bdf8" opacity="0.9" />
               <text
-                x="20"
-                y="46"
-                fill="#f8fafc"
+                x="76"
+                y="49"
+                fill="url(#etnSteel)"
                 fontFamily="Chakra Petch, sans-serif"
+                fontStyle="italic"
                 fontWeight="700"
                 fontSize="44"
-                letterSpacing="2"
+                letterSpacing="2.5"
               >
-                ŻELBET
+                ETERNITE
               </text>
               <text
-                x="20"
-                y="76"
-                fill="#f59e0b"
+                x="78"
+                y="79"
+                fill="url(#etnGold)"
                 fontFamily="Chakra Petch, sans-serif"
                 fontWeight="700"
-                fontSize="26"
-                letterSpacing="6.5"
+                fontSize="23"
+                letterSpacing="9.5"
               >
                 RACING
               </text>
-              <line x1="158" y1="67" x2="365" y2="67" stroke="#334155" strokeWidth="2.5" />
+              <line x1="232" y1="71" x2="404" y2="71" stroke="#38bdf8" strokeWidth="2" strokeOpacity="0.45" />
             </svg>
-
-            <p className="mt-2.5 text-xs leading-relaxed text-[#94a3b8]">
-              Wyścigi na wielkiej płycie, drift z niezależną przyczepnością 4 kół, Barka 6x6 na Bałtyku i pojedynek 1 na 1 o honor toru.
-            </p>
 
             <div className="mt-5 pt-4 border-t border-white/10">
               <label htmlFor="title-nickname" className="block text-[11px] font-semibold uppercase tracking-[0.14em] text-[#cbd5e1] mb-1.5">
@@ -717,29 +931,42 @@ export default function App() {
               />
             </div>
 
-            <div className="mt-5 flex flex-col sm:flex-row gap-2.5">
+            <div className="mt-5 flex flex-col gap-2.5">
               <button
                 type="button"
                 data-start="true"
-                onClick={handleEnterHub}
-                className="flex-1 py-3 px-5 rounded-lg bg-[#f59e0b] hover:bg-[#fbbf24] text-[#0b0e14] font-display font-bold text-sm uppercase tracking-wider flex items-center justify-center gap-2 cursor-pointer transition-colors"
+                onClick={handleLaunchRun}
+                className="w-full py-3.5 px-5 rounded-lg bg-[#f59e0b] hover:bg-[#fbbf24] text-[#0b0e14] font-display font-bold text-sm uppercase tracking-wider flex items-center justify-center gap-2 cursor-pointer transition-colors zelbet-cta"
               >
                 <Play className="w-4 h-4 fill-current" />
-                Wejdź do Gry
+                Graj Teraz
               </button>
 
-              <button
-                type="button"
-                onClick={() => setShowTutorial(true)}
-                className="py-2.5 px-4 rounded-lg bg-[#141923] hover:bg-[#1d2432] border border-white/12 text-xs font-semibold text-[#e2e8f0] flex items-center justify-center gap-2.5 cursor-pointer transition-colors"
-              >
-                <img
-                  src="/assets/aistudio/image_36ae499e.png"
-                  alt="Marek Woch"
-                  className="w-6 h-6 rounded-full object-cover border border-[#f59e0b]/80"
-                />
-                Poradnik Wocha
-              </button>
+              <div className="flex flex-col sm:flex-row gap-2.5">
+                <button
+                  type="button"
+                  data-testid="title-hub-btn"
+                  onClick={handleEnterHub}
+                  className="flex-1 py-2.5 px-4 rounded-lg bg-[#161e2e] hover:bg-[#1f2a40] border border-[#38bdf8]/40 text-xs font-display font-bold uppercase tracking-wider text-[#e2e8f0] flex items-center justify-center gap-2 cursor-pointer transition-colors"
+                >
+                  <Wrench className="w-3.5 h-3.5 text-[#38bdf8]" />
+                  Garaż i Tory
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setShowTutorial(true)}
+                  className="flex-1 py-2.5 px-4 rounded-lg bg-[#141923] hover:bg-[#1d2432] border border-white/12 text-xs font-semibold text-[#e2e8f0] flex items-center justify-center gap-2 cursor-pointer transition-colors"
+                >
+                  <img
+                    src="/assets/aistudio/image_36ae499e.png"
+                    alt="Marek Woch"
+                    className="w-5 h-5 rounded-full object-cover border border-[#f59e0b]/80"
+                  />
+                  Poradnik Wocha
+                </button>
+              </div>
+            </div>
             </div>
           </div>
 
@@ -782,6 +1009,7 @@ export default function App() {
           onOpenTutorial={() => setShowTutorial(true)}
           onOpenSettings={() => setShowSettings(true)}
           onOpenLeaderboards={() => setShowLeaderboards(true)}
+          onOpenMultiplayer={() => setShowMultiplayer(true)}
           onLaunchRun={handleLaunchRun}
           onLaunchBossDuel={handleLaunchBossDuel}
           onEditNickname={(nick) => setProgress((p) => ({ ...p, nickname: nick }))}
@@ -816,6 +1044,7 @@ export default function App() {
           onFinishDrift={() => setFinishDriftTrigger((n) => n + 1)}
           onRecover={() => setRecoverTriggerNonce((n) => n + 1)}
           onResetDrill={() => setResetDrillNonce((n) => n + 1)}
+          onSkipIntro={() => setSkipIntroNonce((n) => n + 1)}
           onExitTrainingOrDrill={() => setScreen('hub')}
         />
       )}
@@ -828,7 +1057,9 @@ export default function App() {
           aria-labelledby="pause-title"
           className="fixed inset-0 z-40 flex items-center justify-center bg-black/75 p-4"
         >
-          <div className="w-full max-w-md bg-[#0d1016] border border-white/14 rounded-2xl p-6 shadow-2xl space-y-5">
+          <div className="w-full max-w-md zelbet-panel rounded-2xl overflow-hidden">
+            <div className="zelbet-hazard-bar h-1 w-full" />
+            <div className="p-6 space-y-5">
             <div>
               <div className="text-[11px] font-bold uppercase tracking-[0.2em] text-[#f59e0b]">PAUZA</div>
               <h2 id="pause-title" className="font-display text-2xl font-bold text-white mt-1">
@@ -902,6 +1133,7 @@ export default function App() {
                 Wróć do Garażu / Mapy
               </button>
             </div>
+            </div>
           </div>
         </div>
       )}
@@ -915,7 +1147,7 @@ export default function App() {
           data-testid="gameover-modal"
           className="fixed inset-0 z-40 flex items-center justify-center bg-black/80 p-4"
         >
-          <div className="w-full max-w-lg bg-[#0d1016] border border-white/14 rounded-2xl overflow-hidden shadow-2xl">
+          <div className="w-full max-w-lg zelbet-panel rounded-2xl overflow-hidden">
             <div className="zelbet-hazard-bar h-1.5 w-full" />
             <div className="p-6 space-y-5">
               <div className="flex items-start justify-between gap-3">
@@ -983,6 +1215,45 @@ export default function App() {
                   </span>
                 </div>
               )}
+
+              {/* Rating comparison & payout multiplier */}
+              {runResult.eventType === 'race' &&
+                typeof runResult.playerRating === 'number' &&
+                typeof runResult.avgRivalRating === 'number' &&
+                runResult.mode === 'campaign' && (
+                  <div
+                    data-testid="gameover-rating-breakdown"
+                    className="bg-[#151a24] border border-white/10 rounded-xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs"
+                  >
+                    <span className="text-[#94a3b8] inline-flex items-center gap-1.5 flex-wrap">
+                      <span>Ocena:</span>
+                      <span
+                        className="px-1.5 py-0.5 rounded font-display font-bold text-[10px] text-[#0b0e14]"
+                        style={{ backgroundColor: getRatingTierInfo(runResult.playerRating).color }}
+                      >
+                        {getRatingTierInfo(runResult.playerRating).code}
+                      </span>
+                      <strong className="font-mono-tech text-[#f59e0b]">{runResult.playerRating}</strong>
+                      <span>vs rywale</span>
+                      <strong className="font-mono-tech text-white">{runResult.avgRivalRating}</strong>
+                      <span className="font-mono-tech text-[#cbd5e1]">
+                        ({(runResult.ratingDiffPct ?? 0) >= 0 ? '+' : ''}
+                        {Math.round((runResult.ratingDiffPct ?? 0) * 100)}%)
+                      </span>
+                    </span>
+                    <span
+                      className={`font-mono-tech font-bold px-2 py-0.5 rounded ${
+                        (runResult.ratingPayoutMult ?? 1) < 0.99
+                          ? 'bg-[#3b1d1d] text-[#f87171]'
+                          : (runResult.ratingPayoutMult ?? 1) > 1.01
+                            ? 'bg-[#122a1c] text-[#4ade80]'
+                            : 'bg-[#1f2532] text-[#e2e8f0]'
+                      }`}
+                    >
+                      Mnożnik PLN: x{(runResult.ratingPayoutMult ?? 1).toFixed(2)}
+                    </span>
+                  </div>
+                )}
 
               <div className="grid grid-cols-3 gap-3 text-center">
                 <div className="bg-[#1d222c] p-3 rounded-lg">
@@ -1062,6 +1333,7 @@ export default function App() {
           onUpgradeEnginePart={handleUpgradeEnginePart}
           onChangeCarColor={handleChangeCarColor}
           onChangeDrivetrain={handleChangeDrivetrain}
+          onSelectTireCompound={handleSelectTireCompound}
           onUpdateGierkowoz={handleUpdateGierkowoz}
           onClose={() => setShowGarage(false)}
         />
@@ -1080,6 +1352,7 @@ export default function App() {
       {showSettings && (
         <SettingsModal
           progress={progress}
+          gamepadStatus={gamepadStatus}
           onUpdateSettings={handleUpdateSettings}
           onImportProgress={(imported) => {
             setProgress(imported);
@@ -1096,6 +1369,69 @@ export default function App() {
           onClose={() => setShowLeaderboards(false)}
         />
       )}
+
+      <MultiplayerModal
+        open={showMultiplayer}
+        status={mpStatus}
+        myPlayerId={mpMyPlayerId}
+        room={mpRoom}
+        errorMessage={mpError}
+        progress={progress}
+        selectedCarId={
+          progress.ownedCars.includes(progress.selectedCar)
+            ? progress.selectedCar
+            : progress.ownedCars[0] || 'fiat_126p'
+        }
+        onClose={() => setShowMultiplayer(false)}
+        onClearError={() => setMpError(null)}
+        onSelectCar={(cid) => {
+          handleSelectCar(cid);
+          const preset = getAutoPresetForEvent('race');
+          const stats = computeCarStats(cid, progress.carBuilds[cid]?.[preset], 'campaign', progress.sandboxGierkowoz, progress);
+          mpClientRef.current?.updatePlayer({
+            carId: cid,
+            color: progress.carColors[cid] || CAR_CATALOG[cid].primaryColor,
+            rating: computeCarRating(stats),
+          });
+        }}
+        onUpdateNickname={(nickname) => {
+          setProgress((p) => ({ ...p, nickname }));
+          mpClientRef.current?.updatePlayer({ nickname });
+        }}
+        onCreateRoom={(trackId) => {
+          const cid = progress.ownedCars.includes(progress.selectedCar)
+            ? progress.selectedCar
+            : progress.ownedCars[0] || 'fiat_126p';
+          const preset = getAutoPresetForEvent('race');
+          const stats = computeCarStats(cid, progress.carBuilds[cid]?.[preset], 'campaign', progress.sandboxGierkowoz, progress);
+          mpClientRef.current?.createRoom({
+            nickname: progress.nickname || 'Kierowca',
+            carId: cid,
+            color: progress.carColors[cid] || CAR_CATALOG[cid].primaryColor,
+            rating: computeCarRating(stats),
+            trackId,
+          });
+        }}
+        onJoinRoom={(code) => {
+          const cid = progress.ownedCars.includes(progress.selectedCar)
+            ? progress.selectedCar
+            : progress.ownedCars[0] || 'fiat_126p';
+          const preset = getAutoPresetForEvent('race');
+          const stats = computeCarStats(cid, progress.carBuilds[cid]?.[preset], 'campaign', progress.sandboxGierkowoz, progress);
+          mpClientRef.current?.joinRoom({
+            code,
+            nickname: progress.nickname || 'Kierowca',
+            carId: cid,
+            color: progress.carColors[cid] || CAR_CATALOG[cid].primaryColor,
+            rating: computeCarRating(stats),
+          });
+        }}
+        onLeaveRoom={() => mpClientRef.current?.leaveRoom()}
+        onSelectTrack={(trackId) => mpClientRef.current?.selectTrack(trackId)}
+        onToggleReady={(ready) => mpClientRef.current?.toggleReady(ready)}
+        onStartRace={() => mpClientRef.current?.startRace()}
+        onResetRoom={() => mpClientRef.current?.resetRoom()}
+      />
     </div>
   );
 }

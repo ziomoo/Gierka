@@ -29,8 +29,9 @@ export const LeaderboardModal: React.FC<LeaderboardModalProps> = ({
       data-testid="leaderboard-modal"
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/82 p-3 sm:p-5"
     >
-      <div className="w-full max-w-4xl max-h-[88vh] bg-[#0d1016] border border-white/14 rounded-2xl shadow-2xl flex flex-col overflow-hidden">
-        <div className="flex items-center justify-between px-5 py-3.5 bg-[#141822] border-b border-white/10">
+      <div className="w-full max-w-4xl max-h-[88vh] zelbet-panel rounded-2xl flex flex-col overflow-hidden">
+        <div className="zelbet-hazard-bar h-1 w-full shrink-0" />
+        <div className="flex items-center justify-between px-5 py-3.5 bg-[#0f131c] border-b border-white/10">
           <div className="flex items-center gap-2.5">
             <Trophy className="w-5 h-5 text-[#f59e0b]" />
             <div>

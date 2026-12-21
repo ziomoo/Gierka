@@ -4,6 +4,7 @@ import {
   Check,
   Copy,
   Download,
+  Gamepad2,
   Keyboard,
   Lock,
   Monitor,
@@ -14,6 +15,7 @@ import {
   Volume2,
   X,
 } from 'lucide-react';
+import { GamepadBrand, getGamepadGlyphs } from '../game/gamepad';
 import { normalizeProgress } from '../game/progress';
 import { exportEncryptedSaveCode, importEncryptedSaveCode } from '../game/saveTransfer';
 import {
@@ -28,6 +30,7 @@ import { GameSettings, GraphicsQuality, PlayerProgress, RebindAction, TouchSteer
 
 interface SettingsModalProps {
   progress: PlayerProgress;
+  gamepadStatus?: { connected: boolean; brand: GamepadBrand; name: string };
   onUpdateSettings: (patch: Partial<GameSettings>) => void;
   onImportProgress: (imported: PlayerProgress) => void;
   onClose: () => void;
@@ -35,11 +38,13 @@ interface SettingsModalProps {
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({
   progress,
+  gamepadStatus,
   onUpdateSettings,
   onImportProgress,
   onClose,
 }) => {
   const settings = progress.settings;
+  const gpGlyphs = getGamepadGlyphs(gamepadStatus?.brand === 'playstation' ? 'playstation' : 'xbox');
   const [listeningAction, setListeningAction] = useState<RebindAction | null>(null);
 
   // Encrypted Save Transfer states
@@ -133,9 +138,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       data-testid="settings-modal"
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/82 p-3 sm:p-5"
     >
-      <div className="w-full max-w-4xl max-h-[92vh] bg-[#0d1016] border border-white/14 rounded-2xl shadow-2xl flex flex-col overflow-hidden">
+      <div className="w-full max-w-4xl max-h-[92vh] zelbet-panel rounded-2xl flex flex-col overflow-hidden">
+        <div className="zelbet-hazard-bar h-1 w-full shrink-0" />
         {/* Header */}
-        <div className="flex items-center justify-between px-5 py-3.5 bg-[#141822] border-b border-white/10">
+        <div className="flex items-center justify-between px-5 py-3.5 bg-[#0f131c] border-b border-white/10">
           <div className="flex items-center gap-2.5">
             <Settings className="w-5 h-5 text-[#f59e0b]" />
             <div>
@@ -412,6 +418,47 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </div>
                 );
               })}
+            </div>
+          </section>
+
+          {/* 3b. Gamepad Support (Xbox & PlayStation) */}
+          <section className="bg-[#141821] border border-white/10 rounded-xl p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-xs font-display font-bold uppercase tracking-wider text-[#38bdf8]">
+                <Gamepad2 className="w-4 h-4" /> Kontroler (Xbox / PlayStation)
+              </div>
+              <span
+                className={`text-[11px] font-mono-tech font-bold ${
+                  gamepadStatus?.connected ? 'text-[#4ade80]' : 'text-[#94a3b8]'
+                }`}
+              >
+                {gamepadStatus?.connected
+                  ? `Wykryto: ${gamepadStatus.brand === 'playstation' ? 'PlayStation' : gamepadStatus.brand === 'xbox' ? 'Xbox' : 'Pad USB/BT'}`
+                  : 'Podłącz pad i naciśnij przycisk'}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2 text-xs">
+              {[
+                { label: 'Gaz (analog.)', btn: `${gpGlyphs.throttle} / RT·R2` },
+                { label: 'Hamulec / Wsteczny', btn: `${gpGlyphs.brake} / LT·L2` },
+                { label: 'Skręt', btn: 'Lewy drążek / ←→' },
+                { label: 'Ręczny', btn: gpGlyphs.handbrake },
+                { label: 'Nitro', btn: gpGlyphs.nitro },
+                { label: 'Sprzęgło', btn: gpGlyphs.clutch },
+                { label: 'Bieg wyżej / niżej', btn: `${gpGlyphs.shiftUp} / ${gpGlyphs.shiftDown}` },
+                { label: 'Kamera / Skrzynia', btn: `${gpGlyphs.camera} / ↑` },
+                { label: 'Wróć na tor (+5s)', btn: `${gpGlyphs.recover} / ↓` },
+                { label: 'Pauza / Start', btn: gpGlyphs.pause },
+              ].map((item) => (
+                <div
+                  key={item.label}
+                  className="bg-[#191e28] border border-white/8 rounded-lg px-2.5 py-1.5 flex items-center justify-between gap-2"
+                >
+                  <span className="text-[#cbd5e1] truncate">{item.label}</span>
+                  <span className="font-mono-tech font-bold text-[#fbbf24] shrink-0">{item.btn}</span>
+                </div>
+              ))}
             </div>
           </section>
 

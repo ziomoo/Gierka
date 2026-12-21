@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { GIEREK_BOSS_PORTRAIT, TRACK_CATALOG } from '../game/catalog';
 import { CAR_GAUGE_THEMES } from '../game/gaugesConfig';
+import { getRatingTierInfo, MAX_CAR_RATING } from '../game/rating';
 import { formatKeyCode } from '../game/settings';
 import {
   CameraMode,
@@ -42,6 +43,7 @@ interface GaugesHUDProps {
   onFinishDrift: () => void;
   onRecover: () => void;
   onResetDrill?: () => void;
+  onSkipIntro?: () => void;
   onExitTrainingOrDrill?: () => void;
 }
 
@@ -75,6 +77,7 @@ export const GaugesHUD: React.FC<GaugesHUDProps> = ({
   onFinishDrift,
   onRecover,
   onResetDrill,
+  onSkipIntro,
   onExitTrainingOrDrill,
 }) => {
   const track = TRACK_CATALOG[trackId];
@@ -222,7 +225,77 @@ export const GaugesHUD: React.FC<GaugesHUDProps> = ({
             </div>
           )}
 
-          {/* Tachometer */}
+          {/* Left Dial: EV Power Output (kW / %) OR ICE Tachometer + Gear */}
+          {telemetry.isElectric ? (
+            <div
+              className={`relative ${mobile ? 'w-[58px] h-[58px] sm:w-[70px] sm:h-[70px] border-2' : 'w-36 h-36 sm:w-40 sm:h-40 border-[3px]'} rounded-full shadow-2xl flex items-center justify-center`}
+              style={{ backgroundColor: theme.dialBg, borderColor: '#06b6d4' }}
+              data-testid="hud-ev-power-dial"
+            >
+              {(() => {
+                const maxKw = Math.max(100, telemetry.maxPowerKw ?? Math.round(telemetry.horsepower * 0.7457));
+                const liveKw = Math.max(0, Math.round(telemetry.powerKw ?? livePowerPs * 0.7457));
+                const regenPct = Math.max(0, Math.min(100, telemetry.regenPct ?? Math.round(telemetry.brakeInput * 100)));
+                const powerPct = Math.min(100, Math.round((liveKw / maxKw) * 100));
+                const arcSweepDeg = (powerPct / 100) * 240;
+                const arcStartDeg = -120;
+                const polar = (deg: number, r: number) => {
+                  const rad = ((deg - 90) * Math.PI) / 180;
+                  return { x: 60 + Math.cos(rad) * r, y: 60 + Math.sin(rad) * r };
+                };
+                const bgS = polar(-120, 46);
+                const bgE = polar(120, 46);
+                const fgS = polar(arcStartDeg, 46);
+                const fgE = polar(arcStartDeg + arcSweepDeg, 46);
+                const largeArc = arcSweepDeg > 180 ? 1 : 0;
+                const regenSweep = (regenPct / 100) * 60;
+                const rgS = polar(120, 39);
+                const rgE = polar(120 - regenSweep, 39);
+                return (
+                  <svg viewBox="0 0 120 120" className="w-full h-full">
+                    <circle cx="60" cy="60" r="52" fill={theme.dialInnerBg} stroke="rgba(6,182,212,0.3)" strokeWidth="1.5" />
+                    <path
+                      d={`M ${bgS.x.toFixed(1)} ${bgS.y.toFixed(1)} A 46 46 0 1 1 ${bgE.x.toFixed(1)} ${bgE.y.toFixed(1)}`}
+                      fill="none"
+                      stroke="rgba(255,255,255,0.12)"
+                      strokeWidth="7"
+                      strokeLinecap="round"
+                    />
+                    {powerPct > 1 && (
+                      <path
+                        d={`M ${fgS.x.toFixed(1)} ${fgS.y.toFixed(1)} A 46 46 0 ${largeArc} 1 ${fgE.x.toFixed(1)} ${fgE.y.toFixed(1)}`}
+                        fill="none"
+                        stroke={powerPct > 85 ? '#38bdf8' : '#22d3ee'}
+                        strokeWidth="7"
+                        strokeLinecap="round"
+                      />
+                    )}
+                    {regenPct > 3 && (
+                      <path
+                        d={`M ${rgS.x.toFixed(1)} ${rgS.y.toFixed(1)} A 39 39 0 0 0 ${rgE.x.toFixed(1)} ${rgE.y.toFixed(1)}`}
+                        fill="none"
+                        stroke="#4ade80"
+                        strokeWidth="4.5"
+                        strokeLinecap="round"
+                      />
+                    )}
+                    <text x="60" y="34" textAnchor="middle" fontSize="8" fill="#67e8f9" fontWeight="700" letterSpacing="1.2">
+                      MOC EV
+                    </text>
+                    <text x="60" y="64" textAnchor="middle" fontSize="20" fill="#ffffff" fontWeight="700" fontFamily="Chakra Petch, sans-serif">
+                      {liveKw}
+                    </text>
+                    <text x="60" y="76" textAnchor="middle" fontSize="7.5" fill="#94a3b8" fontWeight="700">
+                      kW / {maxKw}
+                    </text>
+                    <text x="60" y="92" textAnchor="middle" fontSize="8.5" fill={regenPct > 10 ? '#4ade80' : '#38bdf8'} fontWeight="700">
+                      {regenPct > 10 ? `REKUPERACJA ${regenPct}%` : `${powerPct}%`}
+                    </text>
+                  </svg>
+                );
+              })()}
+            </div>
+          ) : (
           <div
             className={`relative ${mobile ? 'w-[58px] h-[58px] sm:w-[70px] sm:h-[70px] border-2' : 'w-36 h-36 sm:w-40 sm:h-40 border-[3px]'} rounded-full shadow-2xl flex items-center justify-center`}
             style={{ backgroundColor: theme.dialBg, borderColor: theme.bezelColor }}
@@ -340,6 +413,7 @@ export const GaugesHUD: React.FC<GaugesHUDProps> = ({
               </div>
             </div>
           </div>
+          )}
 
           {/* Speedometer */}
           <div
@@ -393,17 +467,17 @@ export const GaugesHUD: React.FC<GaugesHUDProps> = ({
             </svg>
 
             <div
-              className={`absolute ${mobile ? 'bottom-0.5 px-1.5 py-0' : 'bottom-2.5 px-3 py-0.5'} flex flex-col items-center rounded border border-white/15`}
+              className={`absolute ${mobile ? 'bottom-0.5 px-1.5 py-0' : 'bottom-1.5 px-2 py-0.5'} flex flex-col items-center rounded border border-white/15`}
               style={{ backgroundColor: theme.lcdBg }}
             >
               <div
-                className={`font-display ${mobile ? 'text-xs sm:text-sm' : 'text-xl sm:text-2xl'} font-bold leading-none tabular-nums`}
+                className={`font-display ${mobile ? 'text-xs sm:text-sm' : 'text-base sm:text-lg'} font-bold leading-none tabular-nums`}
                 style={{ color: theme.featureMode === 'gt86_white_tach' ? '#fb923c' : theme.lcdText }}
                 data-testid="hud-speed"
               >
                 {telemetry.speedKmh}
               </div>
-              <div className="text-[7px] uppercase tracking-widest opacity-80" style={{ color: theme.lcdText }}>
+              <div className="text-[6.5px] uppercase tracking-widest opacity-80" style={{ color: theme.lcdText }}>
                 KM/H
               </div>
             </div>
@@ -413,187 +487,350 @@ export const GaugesHUD: React.FC<GaugesHUDProps> = ({
     );
   };
 
-  return (
-    <div className={`fixed inset-0 pointer-events-none select-none z-20 flex flex-col justify-between ${showTouchControls ? 'p-2 sm:p-2.5' : 'p-3.5 sm:p-4'}`}>
-      {/* TOP PERIMETER CLUSTER */}
-      <div className="flex items-start justify-between gap-1.5 sm:gap-3">
-        {/* Top-Left: Minimap + (Mobile Gauges) + Race Telemetry Card */}
-        <div className={`flex items-start ${showTouchControls ? 'gap-1.5 sm:gap-2 flex-wrap sm:flex-nowrap' : 'gap-2.5 flex-wrap sm:flex-nowrap'} min-w-0`}>
-          <div className={`${showTouchControls ? 'w-[56px] sm:w-[70px]' : 'w-32 sm:w-36'} rounded-xl bg-[#0b0e14]/95 border border-white/14 p-1 sm:p-1.5 shadow-[0_14px_32px_rgba(0,0,0,0.65)] relative flex flex-col gap-1 shrink-0`}>
-            <svg viewBox="0 0 112 112" className="w-full aspect-square">
-              <defs>
-                <pattern id="mm-grid" width="14" height="14" patternUnits="userSpaceOnUse">
-                  <path d="M 14 0 L 0 0 0 14" fill="none" stroke="#1b212d" strokeWidth="0.7" />
-                </pattern>
-              </defs>
-              <rect x="0" y="0" width="112" height="112" fill="url(#mm-grid)" rx="5" />
-              {mmPath && (
-                <>
-                  <path d={mmPath} fill="none" stroke="#05070a" strokeWidth="10" strokeLinejoin="round" />
-                  <path
-                    d={mmPath}
-                    fill="none"
-                    stroke={track.isElevatedZelbet ? '#d97706' : '#64748b'}
-                    strokeWidth="5.6"
-                    strokeLinejoin="round"
-                  />
-                  <path
-                    d={mmPath}
-                    fill="none"
-                    stroke={track.isElevatedZelbet ? '#fde68a' : '#cbd5e1'}
-                    strokeWidth="1"
-                    strokeDasharray="2 3"
-                    strokeLinejoin="round"
-                  />
-                </>
-              )}
-              {mmPath && (
-                <rect
-                  x={startDot.x - 3.2}
-                  y={startDot.y - 3.2}
-                  width="6.4"
-                  height="6.4"
-                  fill="#ffffff"
-                  stroke="#0f172a"
-                  strokeWidth="1"
-                  rx="1"
-                />
-              )}
-              {obstacleDots.map((od, idx) => (
-                <rect
-                  key={`obs_${idx}`}
-                  x={od.x - 2.2}
-                  y={od.y - 2.2}
-                  width="4.4"
-                  height="4.4"
-                  transform={`rotate(45 ${od.x} ${od.y})`}
-                  fill="#fb923c"
-                  stroke="#111316"
-                  strokeWidth="0.8"
-                />
-              ))}
-              {rivalDots.map((rd, idx) => (
-                <circle
-                  key={`riv_${idx}`}
-                  cx={rd.x}
-                  cy={rd.y}
-                  r={rd.isLeader ? '3.6' : '2.8'}
-                  fill={rd.isLeader ? '#facc15' : rd.ahead ? '#f87171' : '#38bdf8'}
-                  stroke="#0f172a"
-                  strokeWidth="0.9"
-                />
-              ))}
-              <g transform={`translate(${playerDot.x}, ${playerDot.y}) rotate(${playerDeg})`}>
-                <polygon points="3,0 22,-9 22,9" fill="rgba(245, 158, 11, 0.24)" />
-                <polygon
-                  points="7,0 -4.5,-4.2 -2.2,0 -4.5,4.2"
-                  fill="#f59e0b"
-                  stroke="#ffffff"
-                  strokeWidth="1.1"
-                  strokeLinejoin="round"
-                />
-              </g>
-            </svg>
-            {!showTouchControls && (
-              <div className="flex items-center justify-between px-1 text-[8.5px] font-semibold uppercase tracking-wider text-[#94a3b8]">
-                <span className="flex items-center gap-1">
-                  <span className="w-1.5 h-1.5 rounded-full bg-[#f59e0b]" /> Ty
-                </span>
-                {isDriftEvent ? (
-                  <span className="flex items-center gap-1">
-                    <span className="w-1.5 h-1.5 rotate-45 bg-[#fb923c]" /> Przeszkody
-                  </span>
-                ) : (
-                  <span className="flex items-center gap-1">
-                    <span className="w-1.5 h-1.5 rounded-full bg-[#facc15]" /> Lider
-                    <span className="w-1.5 h-1.5 rounded-full bg-[#f87171] ml-0.5" /> Rywal
-                  </span>
-                )}
-              </div>
-            )}
+  const renderMinimap = (compactDesktop: boolean) => (
+    <div
+      data-testid="hud-minimap"
+      className={`${
+        showTouchControls
+          ? 'w-[56px] sm:w-[70px] p-1'
+          : compactDesktop
+            ? 'w-[98px] sm:w-[106px] p-1.5'
+            : 'w-32 p-1.5'
+      } rounded-xl zelbet-panel-soft relative flex flex-col gap-1 shrink-0`}
+    >
+      <svg viewBox="0 0 112 112" className="w-full aspect-square">
+        <defs>
+          <pattern id="mm-grid" width="16" height="16" patternUnits="userSpaceOnUse">
+            <path d="M 16 0 L 0 0 0 16" fill="none" stroke="rgba(255,255,255,0.04)" strokeWidth="0.7" />
+          </pattern>
+        </defs>
+        <rect x="0" y="0" width="112" height="112" fill="url(#mm-grid)" rx="6" />
+        {mmPath && (
+          <>
+            <path d={mmPath} fill="none" stroke="#05070b" strokeWidth="10.5" strokeLinejoin="round" />
+            <path
+              d={mmPath}
+              fill="none"
+              stroke={track.isElevatedZelbet ? '#d97706' : '#64748b'}
+              strokeWidth="5.4"
+              strokeLinejoin="round"
+            />
+            <path
+              d={mmPath}
+              fill="none"
+              stroke={track.isElevatedZelbet ? '#fde68a' : '#e2e8f0'}
+              strokeWidth="0.9"
+              strokeDasharray="2.5 3.5"
+              strokeLinejoin="round"
+            />
+          </>
+        )}
+        {mmPath && (
+          <rect
+            x={startDot.x - 3}
+            y={startDot.y - 3}
+            width="6"
+            height="6"
+            fill="#ffffff"
+            stroke="#0b0e14"
+            strokeWidth="1"
+            rx="1"
+          />
+        )}
+        {obstacleDots.map((od, idx) => (
+          <rect
+            key={`obs_${idx}`}
+            x={od.x - 2.2}
+            y={od.y - 2.2}
+            width="4.4"
+            height="4.4"
+            transform={`rotate(45 ${od.x} ${od.y})`}
+            fill="#fb923c"
+            stroke="#0b0e14"
+            strokeWidth="0.8"
+          />
+        ))}
+        {rivalDots.map((rd, idx) => (
+          <circle
+            key={`riv_${idx}`}
+            cx={rd.x}
+            cy={rd.y}
+            r={rd.isLeader ? '3.5' : '2.7'}
+            fill={rd.isLeader ? '#facc15' : rd.ahead ? '#f87171' : '#38bdf8'}
+            stroke="#0b0e14"
+            strokeWidth="0.85"
+          />
+        ))}
+        <g transform={`translate(${playerDot.x}, ${playerDot.y}) rotate(${playerDeg})`}>
+          <polygon points="3,0 20,-8 20,8" fill="rgba(245, 158, 11, 0.22)" />
+          <polygon
+            points="7.2,0 -4.5,-4.2 -2,0 -4.5,4.2"
+            fill="#f59e0b"
+            stroke="#ffffff"
+            strokeWidth="1.05"
+            strokeLinejoin="round"
+          />
+        </g>
+      </svg>
+    </div>
+  );
+
+  const renderInputsTelemetry = () => (
+    <div
+      data-testid="hud-inputs"
+      className="zelbet-panel-soft rounded-xl px-2.5 py-2 flex flex-col gap-1.5 w-[262px]"
+    >
+      <div className="flex items-center gap-2.5">
+        {/* Compact G-Force Radar */}
+        <div className="relative flex flex-col items-center shrink-0">
+          <svg viewBox="0 0 48 48" className="w-10 h-10">
+            <circle cx="24" cy="24" r="21" fill="rgba(8,11,17,0.9)" stroke="rgba(255,255,255,0.14)" strokeWidth="1.2" />
+            <circle cx="24" cy="24" r="10.5" fill="none" stroke="rgba(255,255,255,0.08)" strokeWidth="0.9" strokeDasharray="2 2" />
+            <line x1="24" y1="3" x2="24" y2="45" stroke="rgba(255,255,255,0.08)" strokeWidth="0.9" />
+            <line x1="3" y1="24" x2="45" y2="24" stroke="rgba(255,255,255,0.08)" strokeWidth="0.9" />
+            <circle cx={gDotX} cy={gDotY} r="3.2" fill={theme.accentColor} stroke="#ffffff" strokeWidth="0.8" />
+          </svg>
+          <span className="text-[8px] font-mono-tech text-[#94a3b8] tabular-nums leading-none mt-0.5">
+            {Math.abs(telemetry.latG).toFixed(1)}G · {Math.abs(telemetry.slipAngleDeg)}°
+          </span>
+        </div>
+
+        {/* Vertical Pedal Bars */}
+        <div className="flex items-end gap-1 h-10 px-1.5 py-1 bg-[#0b0e14]/85 rounded-lg border border-white/8 shrink-0">
+          <div className="flex flex-col items-center gap-0.5 h-full" title="Gaz">
+            <div className="w-1.5 flex-1 bg-white/10 rounded-xs overflow-hidden flex items-end">
+              <div className="w-full bg-[#22c55e]" style={{ height: `${telemetry.throttleInput * 100}%` }} />
+            </div>
+            <span className="text-[6.5px] font-mono-tech text-[#94a3b8] leading-none">G</span>
           </div>
+          <div className="flex flex-col items-center gap-0.5 h-full" title="Hamulec">
+            <div className="w-1.5 flex-1 bg-white/10 rounded-xs overflow-hidden flex items-end">
+              <div className="w-full bg-[#ef4444]" style={{ height: `${telemetry.brakeInput * 100}%` }} />
+            </div>
+            <span className="text-[6.5px] font-mono-tech text-[#94a3b8] leading-none">H</span>
+          </div>
+          <div className="flex flex-col items-center gap-0.5 h-full" title="Ręczny">
+            <div className="w-1.5 flex-1 bg-white/10 rounded-xs overflow-hidden flex items-end">
+              <div className="w-full bg-[#f59e0b]" style={{ height: telemetry.handbrakeActive ? '100%' : '0%' }} />
+            </div>
+            <span className="text-[6.5px] font-mono-tech text-[#94a3b8] leading-none">R</span>
+          </div>
+          {transmissionMode === 'manual' && (
+            <div className="flex flex-col items-center gap-0.5 h-full" title="Sprzęgło">
+              <div className="w-1.5 flex-1 bg-white/10 rounded-xs overflow-hidden flex items-end">
+                <div className="w-full bg-[#a78bfa]" style={{ height: telemetry.clutchPressed ? '100%' : '0%' }} />
+              </div>
+              <span className="text-[6.5px] font-mono-tech text-[#c4b5fd] leading-none">S</span>
+            </div>
+          )}
+        </div>
 
-          {showTouchControls && renderGaugeCluster('top-mobile')}
-
-          {/* Primary Telemetry Card */}
-          <div className={`bg-[#0b0e14]/94 border border-white/14 rounded-xl overflow-hidden shadow-[0_14px_32px_rgba(0,0,0,0.65)] ${showTouchControls ? 'w-[244px] sm:w-auto sm:min-w-[175px] sm:max-w-[240px]' : 'min-w-[250px]'}`}>
-            <div className={`${showTouchControls ? 'px-2.5 py-1' : 'px-4 py-1.5'} bg-[#121620] border-b border-white/8 flex items-center justify-between gap-2`}>
-              <span className="text-[9px] sm:text-[10px] font-bold uppercase tracking-[0.12em] text-[#e2e8f0] truncate max-w-[160px]">
-                {track.name}
-              </span>
-              <span className="text-[9px] font-display font-bold uppercase tracking-wider text-[#f59e0b] shrink-0">
-                {modeBadgeLabel}
+        {/* Nitro & Turbo Bars */}
+        <div className="flex-1 min-w-0 space-y-1.5">
+          <div>
+            <div className="flex justify-between text-[8.5px] font-bold uppercase tracking-wider text-[#94a3b8] leading-none mb-1">
+              <span>N2O</span>
+              <span className="font-mono-tech text-[#38bdf8] tabular-nums">{telemetry.nitroPct}%</span>
+            </div>
+            <div className="h-1.5 bg-white/8 rounded-full overflow-hidden">
+              <div className="h-full bg-[#38bdf8] transition-all duration-75" style={{ width: `${telemetry.nitroPct}%` }} />
+            </div>
+          </div>
+          <div>
+            <div className="flex justify-between text-[8.5px] font-bold uppercase tracking-wider text-[#94a3b8] leading-none mb-1">
+              <span>{telemetry.isElectric ? 'MOC EV' : 'TURBO'}</span>
+              <span className={`font-mono-tech tabular-nums ${telemetry.isElectric ? 'text-[#22d3ee]' : 'text-[#f59e0b]'}`}>
+                {telemetry.isElectric
+                  ? `${Math.round(telemetry.powerKw ?? 0)} kW`
+                  : `${telemetry.turboBoostBar.toFixed(1)}b`}
               </span>
             </div>
-            <div className={showTouchControls ? 'px-2 py-1.5' : 'px-4 py-2.5'}>
-              <div className={`${showTouchControls ? 'hidden sm:flex' : 'flex'} items-center justify-between text-[10px] text-[#94a3b8] mb-1.5`}>
-                <span className="truncate max-w-[175px]">
-                  {telemetry.installedEngineName} · <strong className="text-[#cbd5e1]">{telemetry.horsepower} KM</strong>
-                </span>
-                {telemetry.brokenBarriersCount > 0 && (
-                  <span className="font-mono-tech text-[#fb923c]">Bariery: {telemetry.brokenBarriersCount}</span>
-                )}
-              </div>
-              {isDriftEvent ? (
-                <div className="flex items-baseline gap-3 sm:gap-5">
-                  <div>
-                    <div className="text-[8.5px] uppercase tracking-widest text-[#94a3b8]">PKT DRIFT</div>
-                    <div className={`font-display ${showTouchControls ? 'text-lg sm:text-xl' : 'text-2xl'} font-bold text-white tabular-nums leading-tight`} data-testid="hud-drift-total">
-                      {telemetry.totalDriftPoints.toLocaleString('pl-PL')}
-                    </div>
-                  </div>
-                  <div>
-                    <div className="text-[8.5px] uppercase tracking-widest text-[#94a3b8]">CZAS</div>
-                    <div className="font-mono-tech text-xs sm:text-sm font-bold text-[#e2e8f0] tabular-nums" data-testid="hud-timer">
-                      {formatTime(telemetry.adjustedTimeSec)}
-                    </div>
-                  </div>
-                </div>
-              ) : (
-                <div className="grid grid-cols-3 divide-x divide-white/10 text-left">
-                  <div className={showTouchControls ? 'pr-1.5' : 'pr-2.5'}>
-                    <div className="text-[8px] sm:text-[9px] uppercase tracking-wider text-[#94a3b8]">
-                      {showTouchControls ? 'POZ' : 'POZYCJA'}
-                    </div>
-                    <div className={`font-display ${showTouchControls ? 'text-base sm:text-xl' : 'text-2xl'} font-bold text-[#f59e0b] tabular-nums leading-tight`} data-testid="hud-position">
-                      {telemetry.position}
-                      <span className="text-[10px] sm:text-xs text-[#64748b]">/{telemetry.totalRacers}</span>
-                    </div>
-                  </div>
-                  <div className={showTouchControls ? 'px-1.5' : 'px-2.5'}>
-                    <div className="text-[8px] sm:text-[9px] uppercase tracking-wider text-[#94a3b8]">
-                      {showTouchControls ? 'OKR' : 'OKRĄŻENIE'}
-                    </div>
-                    <div className={`font-display ${showTouchControls ? 'text-base sm:text-xl' : 'text-2xl'} font-bold text-white tabular-nums leading-tight`}>
-                      {telemetry.lap}
-                      <span className="text-[10px] sm:text-xs text-[#64748b]">/{telemetry.totalLaps}</span>
-                    </div>
-                  </div>
-                  <div className={showTouchControls ? 'pl-1.5' : 'pl-2.5'}>
-                    <div className="text-[8px] sm:text-[9px] uppercase tracking-wider text-[#94a3b8]">
-                      CZAS{telemetry.penaltySec > 0 ? ' (Z KARĄ)' : ''}
-                    </div>
-                    <div className={`font-mono-tech ${showTouchControls ? 'text-[11px] sm:text-xs' : 'text-sm'} font-bold text-[#e2e8f0] tabular-nums leading-tight mt-0.5`} data-testid="hud-timer">
-                      {formatTime(telemetry.adjustedTimeSec)}
-                    </div>
-                    {telemetry.penaltySec > 0 ? (
-                      <div className="text-[8.5px] font-mono-tech font-bold text-[#f87171] tabular-nums" data-testid="hud-penalty-badge">
-                        KARA +{telemetry.penaltySec}s ({telemetry.recoveryCount}x)
-                      </div>
-                    ) : telemetry.bestLapSec !== null ? (
-                      <div className="text-[8.5px] font-mono-tech text-[#4ade80] tabular-nums">
-                        BL {formatTime(telemetry.bestLapSec)}
-                      </div>
-                    ) : null}
-                  </div>
-                </div>
-              )}
+            <div className="h-1.5 bg-white/8 rounded-full overflow-hidden">
+              <div
+                className={`h-full transition-all duration-75 ${telemetry.isElectric ? 'bg-[#22d3ee]' : 'bg-[#f59e0b]'}`}
+                style={{
+                  width: `${
+                    telemetry.isElectric
+                      ? Math.min(100, ((telemetry.powerKw ?? 0) / Math.max(100, telemetry.maxPowerKw ?? 1000)) * 100)
+                      : Math.min(100, (telemetry.turboBoostBar / 1.8) * 100)
+                  }%`,
+                }}
+              />
             </div>
           </div>
         </div>
+      </div>
 
-        {/* Top-Right: Command Bar with Recover, Finish Drift / Exit, Camera, Transmission, Mute, Pause */}
-        <div className="pointer-events-auto flex items-center gap-1 sm:gap-1.5 bg-[#0b0e14]/92 border border-white/12 p-1 sm:p-1.5 rounded-xl shadow-[0_14px_32px_rgba(0,0,0,0.6)] shrink-0">
+      {/* Minimal Keycap Strip */}
+      <div className="pt-1.5 border-t border-white/8 flex flex-wrap items-center gap-x-2 gap-y-1 text-[9px] text-[#94a3b8]">
+        <span className="inline-flex items-center gap-0.5">
+          <kbd className="zelbet-keycap">{formatKeyCode(keys.throttle)}</kbd>
+          <kbd className="zelbet-keycap">{formatKeyCode(keys.steerLeft)}</kbd>
+          <kbd className="zelbet-keycap">{formatKeyCode(keys.brake)}</kbd>
+          <kbd className="zelbet-keycap">{formatKeyCode(keys.steerRight)}</kbd>
+        </span>
+        <span className="inline-flex items-center gap-1">
+          <kbd className="zelbet-keycap">{formatKeyCode(keys.handbrake)}</kbd> Ręczny
+        </span>
+        {!telemetry.isElectric && transmissionMode === 'manual' && (
+          <>
+            <span className="inline-flex items-center gap-1 text-[#fbbf24]">
+              <kbd className="zelbet-keycap">{formatKeyCode(keys.shiftDown)}</kbd>
+              <kbd className="zelbet-keycap">{formatKeyCode(keys.shiftUp)}</kbd> Biegi
+            </span>
+            <span className={`inline-flex items-center gap-1 ${telemetry.clutchPressed ? 'text-[#f87171] font-bold' : 'text-[#c4b5fd]'}`}>
+              <kbd className="zelbet-keycap">{formatKeyCode(keys.clutch)}</kbd> Sprzęgło
+            </span>
+          </>
+        )}
+      </div>
+    </div>
+  );
+
+  const renderDesktopRaceStrip = () => (
+    <div
+      data-testid="hud-race-strip"
+      className="zelbet-panel-soft rounded-xl px-3 py-2 flex flex-col justify-between gap-1.5 min-w-[208px]"
+    >
+      <div className="flex items-center justify-between gap-3 border-b border-white/8 pb-1">
+        <span className="text-[9px] font-bold uppercase tracking-[0.14em] text-[#cbd5e1] truncate max-w-[140px]">
+          {track.name}
+        </span>
+        <span className="text-[8.5px] font-display font-bold uppercase tracking-widest text-[#f59e0b] shrink-0">
+          {modeBadgeLabel}
+        </span>
+      </div>
+
+      {isDriftEvent ? (
+        <div className="flex items-baseline gap-4">
+          <div>
+            <div className="text-[8px] uppercase tracking-widest text-[#64748b]">DRIFT</div>
+            <div className="font-display text-xl font-bold text-white tabular-nums leading-none" data-testid="hud-drift-total">
+              {telemetry.totalDriftPoints.toLocaleString('pl-PL')}
+            </div>
+          </div>
+          <div>
+            <div className="text-[8px] uppercase tracking-widest text-[#64748b]">CZAS</div>
+            <div className="font-mono-tech text-sm font-bold text-[#e2e8f0] tabular-nums leading-none" data-testid="hud-timer">
+              {formatTime(telemetry.adjustedTimeSec)}
+            </div>
+          </div>
+        </div>
+      ) : (
+        <div className="flex items-baseline gap-3.5">
+          <div>
+            <div className="text-[8px] uppercase tracking-widest text-[#64748b]">POZ</div>
+            <div className="font-display text-xl font-bold text-[#f59e0b] tabular-nums leading-none" data-testid="hud-position">
+              {telemetry.position}
+              <span className="text-[11px] text-[#64748b] font-semibold">/{telemetry.totalRacers}</span>
+            </div>
+          </div>
+          <div className="h-5 w-px bg-white/10 self-center" />
+          <div>
+            <div className="text-[8px] uppercase tracking-widest text-[#64748b]">OKR</div>
+            <div className="font-display text-xl font-bold text-white tabular-nums leading-none" data-testid="hud-lap">
+              {telemetry.lap}
+              <span className="text-[11px] text-[#64748b] font-semibold">/{telemetry.totalLaps}</span>
+            </div>
+          </div>
+          <div className="h-5 w-px bg-white/10 self-center" />
+          <div>
+            <div className="text-[8px] uppercase tracking-widest text-[#64748b]">
+              CZAS{telemetry.penaltySec > 0 ? ' +KARA' : ''}
+            </div>
+            <div className="font-mono-tech text-sm font-bold text-[#e2e8f0] tabular-nums leading-none mt-0.5" data-testid="hud-timer">
+              {formatTime(telemetry.adjustedTimeSec)}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {(telemetry.penaltySec > 0 || telemetry.bestLapSec !== null || telemetry.brokenBarriersCount > 0) && (
+        <div className="flex items-center justify-between gap-2 text-[8.5px] font-mono-tech leading-none pt-0.5 border-t border-white/6">
+          {telemetry.penaltySec > 0 ? (
+            <span className="font-bold text-[#f87171] tabular-nums" data-testid="hud-penalty-badge">
+              KARA +{telemetry.penaltySec}s ({telemetry.recoveryCount}x)
+            </span>
+          ) : telemetry.bestLapSec !== null ? (
+            <span className="text-[#4ade80] tabular-nums">BL {formatTime(telemetry.bestLapSec)}</span>
+          ) : (
+            <span />
+          )}
+          {telemetry.brokenBarriersCount > 0 && (
+            <span className="text-[#fb923c]">Bariery {telemetry.brokenBarriersCount}</span>
+          )}
+        </div>
+      )}
+    </div>
+  );
+
+  return (
+    <div className={`fixed inset-0 pointer-events-none select-none z-20 flex flex-col justify-between ${showTouchControls ? 'p-2 sm:p-2.5' : 'p-3 sm:p-4'}`}>
+      {/* TOP PERIMETER CLUSTER */}
+      <div className="flex items-start justify-between gap-1.5 sm:gap-3">
+        {/* Top-Left: Inputs/Telemetry on Desktop | Minimap + Gauges + Race Card on Mobile */}
+        {showTouchControls ? (
+          <div className="flex items-start gap-1.5 sm:gap-2 flex-wrap sm:flex-nowrap min-w-0">
+            {renderMinimap(false)}
+            {renderGaugeCluster('top-mobile')}
+            <div className="zelbet-panel-soft rounded-xl overflow-hidden w-[244px] sm:w-auto sm:min-w-[175px] sm:max-w-[240px]">
+              <div className="px-2.5 py-1 bg-[#121620] border-b border-white/8 flex items-center justify-between gap-2">
+                <span className="text-[9px] sm:text-[10px] font-bold uppercase tracking-[0.12em] text-[#e2e8f0] truncate max-w-[140px]">
+                  {track.name}
+                </span>
+                <span className="text-[9px] font-display font-bold uppercase tracking-wider text-[#f59e0b] shrink-0">
+                  {modeBadgeLabel}
+                </span>
+              </div>
+              <div className="px-2 py-1.5">
+                {isDriftEvent ? (
+                  <div className="flex items-baseline gap-3">
+                    <div>
+                      <div className="text-[8px] uppercase tracking-widest text-[#94a3b8]">PKT DRIFT</div>
+                      <div className="font-display text-lg font-bold text-white tabular-nums leading-tight" data-testid="hud-drift-total">
+                        {telemetry.totalDriftPoints.toLocaleString('pl-PL')}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-[8px] uppercase tracking-widest text-[#94a3b8]">CZAS</div>
+                      <div className="font-mono-tech text-xs font-bold text-[#e2e8f0] tabular-nums" data-testid="hud-timer">
+                        {formatTime(telemetry.adjustedTimeSec)}
+                      </div>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-3 divide-x divide-white/10 text-left">
+                    <div className="pr-1.5">
+                      <div className="text-[8px] uppercase tracking-wider text-[#94a3b8]">POZ</div>
+                      <div className="font-display text-base sm:text-xl font-bold text-[#f59e0b] tabular-nums leading-tight" data-testid="hud-position">
+                        {telemetry.position}
+                        <span className="text-[10px] text-[#64748b]">/{telemetry.totalRacers}</span>
+                      </div>
+                    </div>
+                    <div className="px-1.5">
+                      <div className="text-[8px] uppercase tracking-wider text-[#94a3b8]">OKR</div>
+                      <div className="font-display text-base sm:text-xl font-bold text-white tabular-nums leading-tight" data-testid="hud-lap">
+                        {telemetry.lap}
+                        <span className="text-[10px] text-[#64748b]">/{telemetry.totalLaps}</span>
+                      </div>
+                    </div>
+                    <div className="pl-1.5">
+                      <div className="text-[8px] uppercase tracking-wider text-[#94a3b8]">CZAS</div>
+                      <div className="font-mono-tech text-[11px] sm:text-xs font-bold text-[#e2e8f0] tabular-nums leading-tight mt-0.5" data-testid="hud-timer">
+                        {formatTime(telemetry.adjustedTimeSec)}
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        ) : (
+          renderInputsTelemetry()
+        )}
+
+        {/* Top-Right: Compact Minimal Command Bar */}
+        <div className="pointer-events-auto flex items-center gap-1 zelbet-panel-soft p-1 rounded-xl shrink-0">
           {!showTouchControls && (
             <button
               type="button"
@@ -605,7 +842,7 @@ export const GaugesHUD: React.FC<GaugesHUDProps> = ({
               }}
               aria-label="Wróć na tor"
               title={`Wróć na tor (${formatKeyCode(keys.recover)}) · +5s kary w wyścigu`}
-              className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#2a1d11] hover:bg-[#3d2914] border border-[#f59e0b]/45 text-xs font-display font-bold uppercase text-[#fbbf24] cursor-pointer transition-colors whitespace-nowrap"
+              className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#2a1d11] hover:bg-[#3d2914] border border-[#f59e0b]/45 text-[11px] font-display font-bold uppercase text-[#fbbf24] cursor-pointer transition-colors whitespace-nowrap"
             >
               <RotateCcw className="w-3.5 h-3.5 shrink-0" />
               <span className="hidden sm:inline">Wróć na tor [{formatKeyCode(keys.recover)}]</span>
@@ -638,7 +875,7 @@ export const GaugesHUD: React.FC<GaugesHUDProps> = ({
                 e.currentTarget.blur();
                 onExitTrainingOrDrill();
               }}
-              className="px-2.5 py-1.5 rounded-lg bg-[#1c2331] hover:bg-[#263042] text-xs font-semibold text-[#e2e8f0] cursor-pointer whitespace-nowrap"
+              className="px-2.5 py-1.5 rounded-lg bg-[#161c27] hover:bg-[#222b3b] text-xs font-semibold text-[#e2e8f0] cursor-pointer whitespace-nowrap"
             >
               Menu
             </button>
@@ -653,7 +890,7 @@ export const GaugesHUD: React.FC<GaugesHUDProps> = ({
             }}
             aria-label="Zmień kamerę"
             title={`Zmień kamerę [${formatKeyCode(keys.camera)}]`}
-            className="flex items-center gap-1.5 px-2 py-1.5 rounded-lg bg-[#141923] hover:bg-[#1e2533] text-xs font-semibold text-[#e2e8f0] cursor-pointer transition-colors whitespace-nowrap"
+            className="flex items-center gap-1.5 px-2 py-1.5 rounded-lg bg-[#121721] hover:bg-[#1c2332] text-[11px] font-semibold text-[#e2e8f0] cursor-pointer transition-colors whitespace-nowrap"
           >
             <Camera className="w-3.5 h-3.5 text-[#f59e0b] shrink-0" />
             <span className={showTouchControls ? 'hidden lg:inline' : 'hidden sm:inline'}>
@@ -661,24 +898,25 @@ export const GaugesHUD: React.FC<GaugesHUDProps> = ({
             </span>
           </button>
 
-          <button
-            type="button"
-            tabIndex={-1}
-            onClick={(e) => {
-              e.currentTarget.blur();
-              onToggleTransmission();
-            }}
-            aria-label="Przełącz skrzynię biegów"
-            title={`Skrzynia biegów [${formatKeyCode(keys.transmission)}]`}
-            className="flex items-center gap-1.5 px-2 py-1.5 rounded-lg bg-[#141923] hover:bg-[#1e2533] text-xs font-semibold text-[#e2e8f0] cursor-pointer transition-colors whitespace-nowrap"
-          >
-            <Wrench className="w-3.5 h-3.5 text-[#38bdf8] shrink-0" />
-            <span className={showTouchControls ? 'hidden sm:inline' : ''}>
-              {showTouchControls
-                ? transmissionMode === 'manual' ? 'Manual' : 'Automat'
-                : `${transmissionMode === 'manual' ? 'Manual+Sprzęgło' : 'Automat'} [${formatKeyCode(keys.transmission)}]`}
-            </span>
-          </button>
+          {!telemetry.isElectric && (
+            <button
+              type="button"
+              tabIndex={-1}
+              onClick={(e) => {
+                e.currentTarget.blur();
+                onToggleTransmission();
+              }}
+              aria-label="Przełącz skrzynię biegów"
+              title={`Skrzynia biegów [${formatKeyCode(keys.transmission)}]`}
+              className="flex items-center gap-1.5 px-2 py-1.5 rounded-lg bg-[#121721] hover:bg-[#1c2332] text-[11px] font-semibold text-[#e2e8f0] cursor-pointer transition-colors whitespace-nowrap"
+            >
+              <Wrench className="w-3.5 h-3.5 text-[#38bdf8] shrink-0" />
+              <span className={showTouchControls ? 'hidden sm:inline' : ''}>
+                {transmissionMode === 'manual' ? 'Manual' : 'Automat'}
+                {!showTouchControls && ` [${formatKeyCode(keys.transmission)}]`}
+              </span>
+            </button>
+          )}
 
           <button
             type="button"
@@ -688,7 +926,7 @@ export const GaugesHUD: React.FC<GaugesHUDProps> = ({
               onToggleMute();
             }}
             aria-label={muted ? 'Włącz dźwięk' : 'Wycisz dźwięk'}
-            className="p-1.5 rounded-lg bg-[#141923] hover:bg-[#1e2533] text-[#e2e8f0] cursor-pointer transition-colors"
+            className="p-1.5 rounded-lg bg-[#121721] hover:bg-[#1c2332] text-[#e2e8f0] cursor-pointer transition-colors"
           >
             {muted ? <VolumeX className="w-4 h-4 text-[#ef4444]" /> : <Volume2 className="w-4 h-4 text-[#f59e0b]" />}
           </button>
@@ -701,12 +939,111 @@ export const GaugesHUD: React.FC<GaugesHUDProps> = ({
               onTogglePause();
             }}
             aria-label="Pauza"
-            className="p-1.5 rounded-lg bg-[#141923] hover:bg-[#1e2533] text-[#e2e8f0] cursor-pointer transition-colors"
+            className="p-1.5 rounded-lg bg-[#121721] hover:bg-[#1c2332] text-[#e2e8f0] cursor-pointer transition-colors"
           >
             <Pause className="w-4 h-4" />
           </button>
         </div>
       </div>
+
+      {/* PRE-RACE AERIAL CUTSCENE SCOREBOARD */}
+      {(telemetry.introCutsceneSec ?? 0) > 0 && (telemetry.introGridEntries?.length ?? 0) > 0 && (
+        <div
+          data-testid="prerace-grid-scoreboard"
+          className="fixed inset-x-0 bottom-5 sm:bottom-8 z-30 flex justify-center px-3 pointer-events-auto"
+        >
+          <div className="w-full max-w-2xl zelbet-panel border-[#f59e0b]/55 rounded-2xl overflow-hidden">
+            <div className="zelbet-hazard-bar h-1 w-full" />
+            <div className="px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 border-b border-white/10">
+              <div>
+                <div className="text-[10px] font-bold uppercase tracking-[0.2em] text-[#f59e0b]">
+                  {telemetry.isBossDuel ? 'POJEDYNEK 1v1 · LISTA STARTOWA' : 'LISTA STARTOWA · STAWKA WYŚCIGU'}
+                </div>
+                <div className="font-display text-lg font-bold text-white leading-tight">
+                  {track.name}
+                </div>
+              </div>
+              <div className="flex items-center gap-2">
+                {typeof telemetry.ratingPayoutMult === 'number' && mode === 'campaign' && (
+                  <span
+                    className={`px-2.5 py-1 rounded-lg font-mono-tech text-[11px] font-bold border ${
+                      telemetry.ratingPayoutMult < 0.99
+                        ? 'bg-[#3b1d1d] border-[#ef4444]/60 text-[#fca5a5]'
+                        : telemetry.ratingPayoutMult > 1.01
+                          ? 'bg-[#122a1c] border-[#22c55e]/60 text-[#86efac]'
+                          : 'bg-[#1a202c] border-white/15 text-[#e2e8f0]'
+                    }`}
+                  >
+                    {telemetry.ratingPayoutMult < 0.99
+                      ? `-${Math.round((1 - telemetry.ratingPayoutMult) * 100)}% PLN (Przewaga)`
+                      : telemetry.ratingPayoutMult > 1.01
+                        ? `+${Math.round((telemetry.ratingPayoutMult - 1) * 100)}% BONUS PLN`
+                        : 'FAIR · 100% PLN'}
+                  </span>
+                )}
+                <button
+                  type="button"
+                  data-testid="skip-intro-btn"
+                  onClick={(e) => {
+                    e.currentTarget.blur();
+                    onSkipIntro?.();
+                  }}
+                  className="px-3 py-1.5 rounded-lg bg-[#f59e0b] hover:bg-[#fbbf24] text-[#0b0e14] font-display font-bold text-xs uppercase tracking-wider cursor-pointer zelbet-cta"
+                >
+                  Pomiń [Spacja]
+                </button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 p-3">
+              {telemetry.introGridEntries!.map((entry, idx) => {
+                const tier = getRatingTierInfo(entry.rating);
+                return (
+                  <div
+                    key={entry.id}
+                    className={`flex items-center justify-between gap-2 px-3 py-1.5 rounded-lg border ${
+                      entry.isPlayer
+                        ? 'bg-[#2a1f10] border-[#f59e0b]'
+                        : 'bg-[#12161f]/90 border-white/8'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className="font-mono-tech text-[10px] font-bold text-[#64748b] w-4 shrink-0">
+                        {idx + 1}.
+                      </span>
+                      <div className="min-w-0">
+                        <div className={`text-xs font-bold truncate ${entry.isPlayer ? 'text-[#fbbf24]' : 'text-white'}`}>
+                          {entry.name}
+                          {entry.isPlayer ? ' (TY)' : ''}
+                        </div>
+                        <div className="text-[10.5px] text-[#94a3b8] truncate">
+                          {entry.carName}
+                          {!entry.isPlayer && typeof entry.skillPct === 'number' ? ` · Skill ${entry.skillPct}%` : ''}
+                        </div>
+                      </div>
+                    </div>
+                    <div className="text-right shrink-0 flex items-center gap-1.5">
+                      <span
+                        className="w-5 h-5 rounded inline-flex items-center justify-center text-[10px] font-display font-bold text-[#0b0e14]"
+                        style={{
+                          backgroundColor: tier.color,
+                          boxShadow: tier.code === 'Z' ? '0 0 12px rgba(232,121,249,0.65)' : undefined,
+                        }}
+                      >
+                        {tier.code}
+                      </span>
+                      <span className="font-mono-tech text-xs font-bold text-white tabular-nums">
+                        {entry.rating}
+                        <span className="text-[9px] text-[#64748b]">/{MAX_CAR_RATING}</span>
+                      </span>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* CENTER OVERLAYS: Warnings, Training Hints, Drift Academy Drill, Boss, Countdown & Drift Combo */}
       {(telemetry.offTrackPenalty ||
@@ -715,12 +1052,12 @@ export const GaugesHUD: React.FC<GaugesHUDProps> = ({
         telemetry.trainingTurnHint ||
         telemetry.drillState ||
         (telemetry.isBossDuel && telemetry.bossDialogue) ||
-        telemetry.countdownSec > 0 ||
+        (telemetry.countdownSec > 0 && (telemetry.introCutsceneSec ?? 0) <= 0) ||
         telemetry.currentDriftPoints > 0 ||
         telemetry.lastCallout) && (
         <div
           className={`fixed left-1/2 -translate-x-1/2 pointer-events-none z-20 flex flex-col items-center gap-1.5 w-[90vw] max-w-md ${
-            showTouchControls ? 'top-[76px] sm:top-[88px] md:top-[108px]' : 'top-[104px] sm:top-4'
+            showTouchControls ? 'top-[76px] sm:top-[88px] md:top-[108px]' : 'top-4'
           }`}
         >
           {telemetry.inWater && (
@@ -763,7 +1100,7 @@ export const GaugesHUD: React.FC<GaugesHUDProps> = ({
           {mode === 'training' && (telemetry.trainingTurnHint || telemetry.ghostDeltaSec !== null) && (
             <div
               data-testid="hud-training-guide"
-              className="flex items-center gap-3 bg-[#0f172a]/94 border border-[#38bdf8]/65 px-4 py-1.5 rounded-xl shadow-lg"
+              className="flex items-center gap-3 zelbet-panel-soft border-[#38bdf8]/60 px-4 py-1.5 rounded-xl"
             >
               <Compass className="w-4 h-4 text-[#38bdf8] shrink-0" />
               <div className="text-xs font-semibold text-[#e2e8f0]">
@@ -791,7 +1128,7 @@ export const GaugesHUD: React.FC<GaugesHUDProps> = ({
           {mode === 'drift_tutorial' && telemetry.drillState && (
             <div
               data-testid="hud-drift-drill"
-              className="pointer-events-auto w-full bg-[#0b0e14]/92 border border-[#38bdf8]/65 rounded-xl px-3 py-1.5 sm:p-3 shadow-xl space-y-1 sm:space-y-2"
+              className="pointer-events-auto w-full zelbet-panel-soft border-[#38bdf8]/60 rounded-xl px-3 py-1.5 sm:p-3 space-y-1 sm:space-y-2"
             >
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-1.5 min-w-0">
@@ -847,10 +1184,10 @@ export const GaugesHUD: React.FC<GaugesHUDProps> = ({
             </div>
           )}
 
-          {telemetry.countdownSec > 0 && (
+          {telemetry.countdownSec > 0 && (telemetry.introCutsceneSec ?? 0) <= 0 && (
             <div
               data-testid="hud-countdown"
-              className="bg-[#0b0e14]/95 border-2 border-[#f59e0b] px-7 py-2 rounded-xl shadow-2xl text-center"
+              className="zelbet-panel border-2 border-[#f59e0b] px-7 py-2 rounded-xl text-center"
             >
               <div className="text-[10px] uppercase tracking-[0.2em] text-[#cbd5e1]">PRZYGOTUJ SIĘ</div>
               <div className="font-display text-5xl font-bold text-[#f59e0b] tabular-nums">
@@ -860,7 +1197,7 @@ export const GaugesHUD: React.FC<GaugesHUDProps> = ({
           )}
 
           {(telemetry.currentDriftPoints > 0 || telemetry.lastCallout) && (
-            <div className="bg-[#0b0e14]/94 border border-[#f59e0b]/65 px-5 py-2 rounded-xl text-center shadow-xl">
+            <div className="zelbet-panel border-[#f59e0b]/60 px-5 py-2 rounded-xl text-center">
               {telemetry.currentDriftPoints > 0 && (
                 <div className="flex items-center justify-center gap-3">
                   <span className="font-display text-3xl font-bold text-[#fbbf24] tabular-nums">
@@ -893,79 +1230,12 @@ export const GaugesHUD: React.FC<GaugesHUDProps> = ({
         </div>
       )}
 
-      {/* BOTTOM PERIMETER CLUSTER */}
-      {!showTouchControls && (
+      {/* BOTTOM PERIMETER CLUSTER: Minimap + Pos/Lap/Time Strip (Bottom-Left) | Gauges (Bottom-Right) */}
+      {!showTouchControls && (telemetry.introCutsceneSec ?? 0) <= 0 && (
         <div className="flex items-end justify-between gap-4">
-          <div className="bg-[#0b0e14]/94 border border-white/14 rounded-xl px-4 py-3 shadow-[0_14px_32px_rgba(0,0,0,0.65)] flex items-center gap-4">
-            <div className="hidden sm:flex flex-col items-center shrink-0">
-              <svg viewBox="0 0 48 48" className="w-12 h-12">
-                <circle cx="24" cy="24" r="21" fill="#111620" stroke="#2d3546" strokeWidth="1.5" />
-                <circle cx="24" cy="24" r="11" fill="none" stroke="#1e2533" strokeWidth="1" strokeDasharray="2 2" />
-                <line x1="24" y1="3" x2="24" y2="45" stroke="#1e2533" strokeWidth="1" />
-                <line x1="3" y1="24" x2="45" y2="24" stroke="#1e2533" strokeWidth="1" />
-                <circle cx={gDotX} cy={gDotY} r="3.4" fill={theme.accentColor} stroke="#ffffff" strokeWidth="0.9" />
-              </svg>
-              <div className="text-[8.5px] font-mono-tech text-[#94a3b8] mt-0.5 tabular-nums">
-                {Math.abs(telemetry.latG).toFixed(1)}G · {Math.abs(telemetry.slipAngleDeg)}°
-              </div>
-            </div>
-
-            <div className="space-y-2 min-w-[235px]">
-              <div className="flex items-center gap-3">
-                <div className="flex items-end gap-1.5 h-8 px-1.5 py-1 bg-[#121620] rounded border border-white/8">
-                  <div className="w-2 h-full bg-[#1f2532] rounded-xs overflow-hidden flex items-end" title="Gaz">
-                    <div className="w-full bg-[#22c55e] transition-all duration-75" style={{ height: `${telemetry.throttleInput * 100}%` }} />
-                  </div>
-                  <div className="w-2 h-full bg-[#1f2532] rounded-xs overflow-hidden flex items-end" title="Hamulec">
-                    <div className="w-full bg-[#ef4444] transition-all duration-75" style={{ height: `${telemetry.brakeInput * 100}%` }} />
-                  </div>
-                  <div className="w-2 h-full bg-[#1f2532] rounded-xs overflow-hidden flex items-end" title="Ręczny">
-                    <div className="w-full bg-[#f59e0b] transition-all duration-75" style={{ height: telemetry.handbrakeActive ? '100%' : '0%' }} />
-                  </div>
-                </div>
-
-                <div className="flex-1 min-w-[100px]">
-                  <div className="flex justify-between text-[9.5px] font-semibold uppercase tracking-wider text-[#94a3b8]">
-                    <span>NITRO [{formatKeyCode(keys.nitro)}]</span>
-                    <span className="text-[#38bdf8] tabular-nums">{telemetry.nitroPct}%</span>
-                  </div>
-                  <div className="h-1.5 bg-[#1b212e] rounded-sm overflow-hidden mt-1">
-                    <div className="h-full bg-[#38bdf8] transition-all duration-75" style={{ width: `${telemetry.nitroPct}%` }} />
-                  </div>
-                </div>
-
-                <div className="w-20">
-                  <div className="flex justify-between text-[9.5px] font-semibold uppercase tracking-wider text-[#94a3b8]">
-                    <span>TURBO</span>
-                    <span className="text-[#f59e0b] tabular-nums">{telemetry.turboBoostBar.toFixed(1)}b</span>
-                  </div>
-                  <div className="h-1.5 bg-[#1b212e] rounded-sm overflow-hidden mt-1">
-                    <div
-                      className="h-full bg-[#f59e0b] transition-all duration-75"
-                      style={{ width: `${Math.min(100, (telemetry.turboBoostBar / 1.8) * 100)}%` }}
-                    />
-                  </div>
-                </div>
-              </div>
-
-              <div className="text-[10.5px] text-[#94a3b8] tracking-wide flex flex-wrap items-center gap-x-2">
-                <span><strong className="text-[#e2e8f0]">{formatKeyCode(keys.throttle)}/{formatKeyCode(keys.steerLeft)}/{formatKeyCode(keys.brake)}/{formatKeyCode(keys.steerRight)}</strong> Jazda</span>
-                <span>·</span>
-                <span><strong className="text-[#e2e8f0]">{formatKeyCode(keys.handbrake)}</strong> Ręczny</span>
-                <span>·</span>
-                <span><strong className="text-[#e2e8f0]">{formatKeyCode(keys.recover)}</strong> Wróć (+5s)</span>
-                {transmissionMode === 'manual' && (
-                  <>
-                    <span>·</span>
-                    <span><strong className="text-[#f59e0b]">{formatKeyCode(keys.shiftUp)}/{formatKeyCode(keys.shiftDown)}</strong> Biegi</span>
-                    <span>·</span>
-                    <span className={telemetry.clutchPressed ? 'text-[#ef4444] font-bold' : ''}>
-                      <strong className="text-[#f59e0b]">{formatKeyCode(keys.clutch)}</strong> Sprzęgło
-                    </span>
-                  </>
-                )}
-              </div>
-            </div>
+          <div className="flex items-end gap-2">
+            {renderMinimap(true)}
+            {renderDesktopRaceStrip()}
           </div>
 
           {renderGaugeCluster('bottom-desktop')}
@@ -973,7 +1243,7 @@ export const GaugesHUD: React.FC<GaugesHUDProps> = ({
       )}
 
       {/* TOUCH CONTROLS */}
-      {showTouchControls && (
+      {showTouchControls && (telemetry.introCutsceneSec ?? 0) <= 0 && (
         <MobileControls
           touchInputRef={touchInputRef}
           transmissionMode={transmissionMode}
