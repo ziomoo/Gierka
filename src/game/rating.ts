@@ -181,14 +181,14 @@ const DIFFICULTY_RIVAL_POOLS: Record<number, CarId[]> = {
 };
 
 const DIFFICULTY_SKILL_RANGES: Record<number, [number, number]> = {
-  1: [0.60, 0.69],
-  2: [0.68, 0.77],
-  3: [0.75, 0.83],
-  4: [0.81, 0.89],
-  5: [0.86, 0.94],
-  6: [0.91, 0.98],
-  7: [0.95, 1.02],
-  8: [1.00, 1.06],
+  1: [0.46, 0.56],
+  2: [0.55, 0.64],
+  3: [0.64, 0.73],
+  4: [0.72, 0.81],
+  5: [0.80, 0.88],
+  6: [0.86, 0.94],
+  7: [0.92, 0.99],
+  8: [0.97, 1.04],
 };
 
 const DIFFICULTY_UPGRADE_FACTOR: Record<number, number> = {

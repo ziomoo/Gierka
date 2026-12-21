@@ -97,7 +97,43 @@ export interface GameSettings {
   touchSteerStyle: TouchSteerStyle;
   autoThrottleOnShift: boolean;
   forceTouchControlsOnHybrid: boolean;
+  collisionsEnabled: boolean;
+  dynamicRacingLine: boolean;
   keyBindings: Record<RebindAction, string>;
+}
+
+export type DecalStyle =
+  | 'none'
+  | 'racing_stripes'
+  | 'side_band'
+  | 'number_circle'
+  | 'zelbet_chevron'
+  | 'hazard';
+
+export interface CarLiveryConfig {
+  paintColor: string;
+  rimColor: string;
+  decalStyle: DecalStyle;
+  decalColor: string;
+}
+
+export interface SavedCarLivery extends CarLiveryConfig {
+  id: string;
+  name: string;
+}
+
+export type BonusObjectiveKind = 'no_penalty' | 'win_with_car' | 'drift_seconds' | 'clean_laps';
+
+export interface BonusObjectiveDef {
+  id: string;
+  trackId: TrackId;
+  kind: BonusObjectiveKind;
+  title: string;
+  description: string;
+  targetCarId?: CarId;
+  targetSec?: number;
+  rewardCash: number;
+  rewardXp: number;
 }
 
 export type UpgradeKey =
@@ -387,6 +423,7 @@ export interface TrackGhostRun {
   carId: CarId;
   adjustedTimeSec: number;
   frames: GhostFrame[];
+  sectorTimes?: number[];
 }
 
 export interface LeaderboardEntry {
@@ -414,6 +451,9 @@ export interface PlayerProgress {
   carBuilds: Record<CarId, CarBuilds>;
   unlockedEngineSwaps: Partial<Record<CarId, EngineSwapId[]>>;
   carColors: Partial<Record<CarId, string>>;
+  carLiveries?: Partial<Record<CarId, CarLiveryConfig>>;
+  savedLiveries?: Partial<Record<CarId, SavedCarLivery[]>>;
+  completedObjectives?: string[];
   sandboxGierkowoz: SandboxGierkowozTuning;
   transmissionMode: TransmissionMode;
   cameraMode: CameraMode;
@@ -536,7 +576,13 @@ export interface LiveTelemetry {
   cutWarningText: string | null;
   trainingTurnHint: string | null;
   trainingSuggestedSpeedKmh: number | null;
+  upcomingTurnDir?: 'left' | 'right' | null;
+  upcomingTurnUrgency?: number;
   ghostDeltaSec: number | null;
+  sectorSplits?: Array<number | null>;
+  ghostSectorSplits?: Array<number | null>;
+  lastSectorDeltaSec?: number | null;
+  lastSectorIdx?: number | null;
   drillState: DriftDrillState | null;
   inWater: boolean;
   wheelCount: 4 | 6;
@@ -583,6 +629,11 @@ export interface RunResultSnapshot {
   wonCampaignLevel: boolean;
   isNewRecord?: boolean;
   drillCompleted?: DriftDrillId;
+  completedObjectiveTitles?: string[];
+  objectiveCashBonus?: number;
+  objectiveXpBonus?: number;
+  totalDriftTimeSec?: number;
+  lapCount?: number;
 }
 
 export interface TouchControlState {
@@ -639,6 +690,7 @@ export interface MpRoomState {
   trackId: TrackId;
   hostId: string;
   startedAtMs: number | null;
+  collisionsEnabled?: boolean;
   players: MpPlayerSummary[];
 }
 
@@ -647,6 +699,7 @@ export type MpClientEvent =
   | { type: 'room:join'; code: string; nickname: string; carId: CarId; color: string; rating: number }
   | { type: 'room:leave' }
   | { type: 'room:selectTrack'; trackId: TrackId }
+  | { type: 'room:setCollisions'; enabled: boolean }
   | { type: 'room:updatePlayer'; nickname?: string; carId?: CarId; color?: string; rating?: number }
   | { type: 'room:toggleReady'; ready: boolean }
   | { type: 'room:start' }

@@ -131,6 +131,10 @@ export class MultiplayerClient {
     return this.send({ type: 'room:selectTrack', trackId });
   }
 
+  setCollisions(enabled: boolean): boolean {
+    return this.send({ type: 'room:setCollisions', enabled });
+  }
+
   updatePlayer(opts: { nickname?: string; carId?: CarId; color?: string; rating?: number }): boolean {
     return this.send({ type: 'room:updatePlayer', ...opts });
   }

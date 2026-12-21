@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { GraduationCap, Play, RotateCcw, Settings, Trophy, Wrench } from 'lucide-react';
-import { GameCanvas } from './components/GameCanvas';
+import { BossAvatar } from './components/BossAvatar';
+import { GameCanvas, GarageCameraCommand } from './components/GameCanvas';
 import { GarageModal } from './components/GarageModal';
 import { GaugesHUD } from './components/GaugesHUD';
 import { LeaderboardModal } from './components/LeaderboardModal';
@@ -9,10 +10,11 @@ import { MultiplayerModal } from './components/MultiplayerModal';
 import { SettingsModal } from './components/SettingsModal';
 import { TutorialModal } from './components/TutorialModal';
 import { XpPerksModal } from './components/XpPerksModal';
-import { CAR_CATALOG, getXpPerkUpgradeCost, GIEREK_BOSS_PORTRAIT, MAX_DIFFICULTY, TRACK_CATALOG } from './game/catalog';
+import { CAR_CATALOG, getXpPerkUpgradeCost, MAX_DIFFICULTY, TRACK_CATALOG } from './game/catalog';
 import { GamepadBrand } from './game/gamepad';
 import { useIsMobileDevice } from './game/mobileDetect';
 import { MultiplayerClient, MpConnectionStatus } from './game/multiplayer';
+import { evaluateCompletedObjectives } from './game/objectives';
 import { computeCarStats } from './game/physics';
 import {
   applyRewardsToProgress,
@@ -32,6 +34,7 @@ import {
   BuildPresetType,
   CameraMode,
   CarId,
+  CarLiveryConfig,
   DriftDrillId,
   Drivetrain,
   EnginePartSlot,
@@ -44,6 +47,7 @@ import {
   PlayerProgress,
   RunResultSnapshot,
   SandboxGierkowozTuning,
+  SavedCarLivery,
   TireCompoundId,
   TouchControlState,
   TrackGhostRun,
@@ -149,6 +153,13 @@ export default function App() {
   const [selectedTrack, setSelectedTrack] = useState<TrackId>('pierzchaly_ring');
   const [selectedDrill, setSelectedDrill] = useState<DriftDrillId>('slide_init');
   const [difficulty, setDifficulty] = useState<number>(1);
+  const [selectedLaps, setSelectedLaps] = useState<number>(3);
+  const [garagePreviewCarId, setGaragePreviewCarId] = useState<CarId | null>(null);
+  const garageCameraCmdRef = useRef<GarageCameraCommand>({
+    zoomDelta: 0,
+    resetNonce: 0,
+    autoRotateNonce: 0,
+  });
   const [runNonce, setRunNonce] = useState<number>(() => {
     const params = new URLSearchParams(window.location.search);
     return params.get('autostart') === '1' ? 1 : 0;
@@ -476,7 +487,15 @@ export default function App() {
         xpEarned = r.xp;
         wonLevel = wonBoss;
       } else if (raw.eventType === 'race') {
-        const r = computeRaceReward(raw.trackId, raw.difficulty, raw.position, raw.eliminated, progress, ratingMult);
+        const r = computeRaceReward(
+          raw.trackId,
+          raw.difficulty,
+          raw.position,
+          raw.eliminated,
+          progress,
+          ratingMult,
+          raw.lapCount ?? selectedLaps,
+        );
         cashEarned = r.cash;
         xpEarned = r.xp;
         wonLevel = r.won;
@@ -485,6 +504,22 @@ export default function App() {
         cashEarned = r.cash;
         xpEarned = r.xp;
       }
+
+      const objEval = !raw.isBossDuel
+        ? evaluateCompletedObjectives({
+            trackId: raw.trackId,
+            carId: raw.carId,
+            position: raw.position,
+            penaltySec: raw.penaltySec,
+            recoveryCount: raw.recoveryCount,
+            eliminated: raw.eliminated,
+            totalDriftTimeSec: raw.totalDriftTimeSec ?? 0,
+            alreadyCompleted: progress.completedObjectives ?? [],
+          })
+        : { newlyCompleted: [], bonusCash: 0, bonusXp: 0 };
+
+      cashEarned += objEval.bonusCash;
+      xpEarned += objEval.bonusXp;
 
       const { next, leveledUp } = applyRewardsToProgress(progress, cashEarned, xpEarned);
 
@@ -497,6 +532,10 @@ export default function App() {
       if (raw.eventType === 'drift' && raw.driftPoints > (updatedBestDrift[raw.trackId] || 0)) {
         updatedBestDrift[raw.trackId] = raw.driftPoints;
       }
+
+      const updatedObjectives = Array.from(
+        new Set([...(next.completedObjectives ?? []), ...objEval.newlyCompleted.map((o) => o.id)]),
+      );
 
       const bossDefeated = Boolean(next.bossGierekDefeated || (raw.isBossDuel && wonLevel));
       const prevBossTime = next.bossDuelBestTimeSec ?? null;
@@ -511,6 +550,7 @@ export default function App() {
         ...next,
         campaignProgress: updatedCampaign,
         bestDriftScores: updatedBestDrift,
+        completedObjectives: updatedObjectives,
         bossGierekDefeated: bossDefeated,
         bossDuelBestTimeSec: newBossTime,
         stats: {
@@ -549,10 +589,13 @@ export default function App() {
         newLevel: next.level,
         wonCampaignLevel: wonLevel,
         isNewRecord,
+        completedObjectiveTitles: objEval.newlyCompleted.map((o) => o.title),
+        objectiveCashBonus: objEval.bonusCash,
+        objectiveXpBonus: objEval.bonusXp,
       });
       setScreen('gameover');
     },
-    [progress],
+    [progress, selectedLaps],
   );
 
   // Garage & Settings Handlers
@@ -713,7 +756,51 @@ export default function App() {
       } else {
         nextColors[carId] = hex;
       }
-      return { ...p, carColors: nextColors };
+      const nextLiveries = { ...(p.carLiveries || {}) };
+      if (nextLiveries[carId]) {
+        nextLiveries[carId] = {
+          ...nextLiveries[carId]!,
+          paintColor: hex || CAR_CATALOG[carId].primaryColor,
+        };
+      }
+      return { ...p, carColors: nextColors, carLiveries: nextLiveries };
+    });
+  };
+
+  const handleChangeCarLivery = (carId: CarId, livery: CarLiveryConfig) => {
+    setProgress((p) => ({
+      ...p,
+      carColors: { ...(p.carColors || {}), [carId]: livery.paintColor },
+      carLiveries: { ...(p.carLiveries || {}), [carId]: livery },
+    }));
+  };
+
+  const handleSaveCarLiverySlot = (carId: CarId, name: string, livery: CarLiveryConfig) => {
+    setProgress((p) => {
+      const existing = [...(p.savedLiveries?.[carId] ?? [])];
+      const newSlot: SavedCarLivery = {
+        ...livery,
+        id: `liv_${Date.now()}`,
+        name: name.trim().slice(0, 20) || `Wygląd ${existing.length + 1}`,
+      };
+      const updated = [newSlot, ...existing].slice(0, 6);
+      return {
+        ...p,
+        savedLiveries: { ...(p.savedLiveries || {}), [carId]: updated },
+      };
+    });
+  };
+
+  const handleDeleteCarLiverySlot = (carId: CarId, slotId: string) => {
+    setProgress((p) => {
+      const existing = p.savedLiveries?.[carId] ?? [];
+      return {
+        ...p,
+        savedLiveries: {
+          ...(p.savedLiveries || {}),
+          [carId]: existing.filter((s) => s.id !== slotId),
+        },
+      };
     });
   };
 
@@ -823,6 +910,10 @@ export default function App() {
         trackId={selectedTrack}
         driftDrillId={selectedDrill}
         difficulty={difficulty}
+        selectedLaps={selectedLaps}
+        isGarageOpen={showGarage}
+        garagePreviewCarId={showGarage ? garagePreviewCarId : null}
+        garageCameraCmdRef={garageCameraCmdRef}
         carId={progress.selectedCar}
         progress={progress}
         cameraMode={progress.cameraMode}
@@ -841,6 +932,7 @@ export default function App() {
                 myPlayerId: mpMyPlayerId,
                 remotePlayers: mpRoom.players,
                 remotePosesRef: mpRemotePosesRef,
+                collisionsEnabled: mpRoom.collisionsEnabled ?? true,
                 onSendPose: (pose) => mpClientRef.current?.sendPose(pose),
                 onFinishMp: (finishTimeSec, penaltySec) => {
                   mpClientRef.current?.sendFinish(finishTimeSec, penaltySec);
@@ -863,7 +955,7 @@ export default function App() {
       {/* TITLE SCREEN */}
       {screen === 'title' && (
         <div className="fixed inset-0 z-30 flex flex-col justify-between p-6 sm:p-10 pointer-events-none">
-          <div className="my-auto w-full max-w-[440px] pointer-events-auto zelbet-panel rounded-2xl overflow-hidden">
+          <div className="my-auto w-full max-w-[440px] pointer-events-auto anim-enter-left zelbet-panel rounded-2xl overflow-hidden">
             <div className="zelbet-hazard-bar h-1 w-full" />
             <div className="p-6 sm:p-7">
             <div className="flex items-center justify-between gap-2 text-[10px] font-semibold uppercase tracking-[0.18em] text-[#94a3b8] mb-3.5 whitespace-nowrap">
@@ -934,29 +1026,30 @@ export default function App() {
             <div className="mt-5 flex flex-col gap-2.5">
               <button
                 type="button"
+                data-testid="title-hub-btn"
                 data-start="true"
-                onClick={handleLaunchRun}
-                className="w-full py-3.5 px-5 rounded-lg bg-[#f59e0b] hover:bg-[#fbbf24] text-[#0b0e14] font-display font-bold text-sm uppercase tracking-wider flex items-center justify-center gap-2 cursor-pointer transition-colors zelbet-cta"
+                onClick={handleEnterHub}
+                className="w-full py-3.5 px-5 rounded-lg bg-[#f59e0b] hover:bg-[#fbbf24] text-[#0b0e14] font-display font-bold text-sm uppercase tracking-wider flex items-center justify-center gap-2 cursor-pointer zelbet-cta"
               >
-                <Play className="w-4 h-4 fill-current" />
-                Graj Teraz
+                <Wrench className="w-4 h-4" />
+                Garaż
               </button>
 
               <div className="flex flex-col sm:flex-row gap-2.5">
                 <button
                   type="button"
-                  data-testid="title-hub-btn"
-                  onClick={handleEnterHub}
-                  className="flex-1 py-2.5 px-4 rounded-lg bg-[#161e2e] hover:bg-[#1f2a40] border border-[#38bdf8]/40 text-xs font-display font-bold uppercase tracking-wider text-[#e2e8f0] flex items-center justify-center gap-2 cursor-pointer transition-colors"
+                  data-testid="title-settings-btn"
+                  onClick={() => setShowSettings(true)}
+                  className="flex-1 py-2.5 px-4 rounded-lg bg-[#161e2e] hover:bg-[#1f2a40] border border-[#38bdf8]/40 text-xs font-display font-bold uppercase tracking-wider text-[#e2e8f0] flex items-center justify-center gap-2 cursor-pointer zelbet-btn-spring"
                 >
-                  <Wrench className="w-3.5 h-3.5 text-[#38bdf8]" />
-                  Garaż i Tory
+                  <Settings className="w-3.5 h-3.5 text-[#38bdf8]" />
+                  Ustawienia
                 </button>
 
                 <button
                   type="button"
                   onClick={() => setShowTutorial(true)}
-                  className="flex-1 py-2.5 px-4 rounded-lg bg-[#141923] hover:bg-[#1d2432] border border-white/12 text-xs font-semibold text-[#e2e8f0] flex items-center justify-center gap-2 cursor-pointer transition-colors"
+                  className="flex-1 py-2.5 px-4 rounded-lg bg-[#141923] hover:bg-[#1d2432] border border-white/12 text-xs font-semibold text-[#e2e8f0] flex items-center justify-center gap-2 cursor-pointer zelbet-btn-spring"
                 >
                   <img
                     src="/assets/aistudio/image_36ae499e.png"
@@ -985,13 +1078,14 @@ export default function App() {
       )}
 
       {/* MAIN HUB */}
-      {screen === 'hub' && (
+      {screen === 'hub' && !showGarage && (
         <MainHub
           mode={mode}
           hubTab={hubTab}
           selectedTrack={selectedTrack}
           selectedDrill={selectedDrill}
           difficulty={difficulty}
+          selectedLaps={selectedLaps}
           progress={progress}
           onChangeMode={handleChangeMode}
           onChangeHubTab={setHubTab}
@@ -1004,7 +1098,11 @@ export default function App() {
           }}
           onSelectDrill={setSelectedDrill}
           onChangeDifficulty={setDifficulty}
-          onOpenGarage={() => setShowGarage(true)}
+          onChangeLaps={setSelectedLaps}
+          onOpenGarage={() => {
+            setGaragePreviewCarId(progress.selectedCar);
+            setShowGarage(true);
+          }}
           onOpenXpPerks={() => setShowXpPerks(true)}
           onOpenTutorial={() => setShowTutorial(true)}
           onOpenSettings={() => setShowSettings(true)}
@@ -1181,10 +1279,9 @@ export default function App() {
                   </p>
                 </div>
                 {runResult.isBossDuel ? (
-                  <img
-                    src={GIEREK_BOSS_PORTRAIT}
+                  <BossAvatar
                     alt="Edward Gierek"
-                    className="w-16 h-20 rounded-lg object-cover border border-[#fbbf24]/80 grayscale shrink-0"
+                    className="w-16 h-20 rounded-lg object-cover border border-[#fbbf24]/80 shrink-0"
                   />
                 ) : (
                   <Trophy className={`w-9 h-9 ${runResult.eliminated ? 'text-[#ef4444]' : 'text-[#f59e0b]'}`} />
@@ -1290,6 +1387,13 @@ export default function App() {
                 </div>
               )}
 
+              {runResult.completedObjectiveTitles && runResult.completedObjectiveTitles.length > 0 && (
+                <div className="bg-[#122436] border border-[#38bdf8]/60 p-2.5 rounded-lg text-center text-xs font-bold text-[#7dd3fc]">
+                  Cele dodatkowe zaliczone: {runResult.completedObjectiveTitles.join(', ')} (+
+                  {(runResult.objectiveCashBonus ?? 0).toLocaleString('pl-PL')} PLN · +{runResult.objectiveXpBonus ?? 0} XP)
+                </div>
+              )}
+
               {runResult.leveledUp && (
                 <div className="bg-[#282112] border border-[#f59e0b] p-3 rounded-lg text-center text-xs font-bold text-[#fbbf24]">
                   AWANS! Osiągnąłeś Poziom {runResult.newLevel} — masz nowy Punkt Rozwoju XP do wydania!
@@ -1327,15 +1431,31 @@ export default function App() {
           progress={progress}
           initialPreset={activeAutoPreset}
           onSelectCar={handleSelectCar}
+          onPreviewCarChange={setGaragePreviewCarId}
+          onCameraZoom={(delta) => {
+            garageCameraCmdRef.current.zoomDelta += delta;
+          }}
+          onCameraReset={() => {
+            garageCameraCmdRef.current.resetNonce += 1;
+          }}
+          onCameraAutoRotate={() => {
+            garageCameraCmdRef.current.autoRotateNonce += 1;
+          }}
           onBuyCar={handleBuyCar}
           onUpgradePart={handleUpgradePart}
           onSelectEngineSwap={handleSelectOrBuyEngineSwap}
           onUpgradeEnginePart={handleUpgradeEnginePart}
           onChangeCarColor={handleChangeCarColor}
+          onChangeCarLivery={handleChangeCarLivery}
+          onSaveCarLiverySlot={handleSaveCarLiverySlot}
+          onDeleteCarLiverySlot={handleDeleteCarLiverySlot}
           onChangeDrivetrain={handleChangeDrivetrain}
           onSelectTireCompound={handleSelectTireCompound}
           onUpdateGierkowoz={handleUpdateGierkowoz}
-          onClose={() => setShowGarage(false)}
+          onClose={() => {
+            setShowGarage(false);
+            setGaragePreviewCarId(null);
+          }}
         />
       )}
 
@@ -1428,6 +1548,7 @@ export default function App() {
         }}
         onLeaveRoom={() => mpClientRef.current?.leaveRoom()}
         onSelectTrack={(trackId) => mpClientRef.current?.selectTrack(trackId)}
+        onSetCollisions={(enabled) => mpClientRef.current?.setCollisions(enabled)}
         onToggleReady={(ready) => mpClientRef.current?.toggleReady(ready)}
         onStartRace={() => mpClientRef.current?.startRace()}
         onResetRoom={() => mpClientRef.current?.resetRoom()}

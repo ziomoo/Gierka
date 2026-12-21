@@ -2227,34 +2227,34 @@ export function buildTrainingRacingLineMesh(spline: TrackSpline): THREE.Mesh {
   const positions: number[] = [];
   const colors: number[] = [];
   const indices: number[] = [];
+  const peakCurvs = new Float32Array(n + 1);
 
   for (let i = 0; i <= n; i++) {
     const idx = i % n;
     const s = samples[idx];
-    // Look slightly ahead for upcoming corner curvature -> red braking zone, amber coast, green throttle!
     let aheadCurv = 0;
     for (let k = 0; k <= 9; k++) {
       aheadCurv = Math.max(aheadCurv, Math.abs(samples[(idx + k) % n].curvature));
     }
+    peakCurvs[i] = aheadCurv;
 
     // Shift racing line gently toward corner inside apex
     const apexShift = Math.max(-spline.halfWidth * 0.42, Math.min(spline.halfWidth * 0.42, s.curvature * 18));
     const cx = s.x + s.rx * apexShift;
     const cz = s.z + s.rz * apexShift;
 
-    let r = 0.14;
-    let g = 0.86;
-    let b = 0.36;
+    // Base color: blue cruising line, transitioning to orange/red in braking zones
+    let r = 0.16;
+    let g = 0.65;
+    let b = 0.98;
     if (aheadCurv >= 0.19) {
-      // Heavy braking zone: bright red
-      r = 0.94;
-      g = 0.22;
-      b = 0.22;
-    } else if (aheadCurv >= 0.09) {
-      // Corner entry / lift off: amber
       r = 0.96;
-      g = 0.68;
-      b = 0.12;
+      g = 0.24;
+      b = 0.18;
+    } else if (aheadCurv >= 0.09) {
+      r = 0.98;
+      g = 0.56;
+      b = 0.09;
     }
 
     positions.push(cx - s.rx * ribbonHalfW, s.y + 0.115, cz - s.rz * ribbonHalfW);
@@ -2280,10 +2280,79 @@ export function buildTrainingRacingLineMesh(spline: TrackSpline): THREE.Mesh {
   const mat = new THREE.MeshBasicMaterial({
     vertexColors: true,
     transparent: true,
-    opacity: 0.72,
+    opacity: 0.78,
     depthWrite: false,
     polygonOffset: true,
     polygonOffsetFactor: -2,
   });
-  return new THREE.Mesh(geo, mat);
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.userData.peakCurvs = peakCurvs;
+  mesh.userData.sampleCount = n;
+  return mesh;
+}
+
+/**
+ * Dynamically recolors the racing line ribbon ahead of the player:
+ * Blue (safe throttle) -> Orange (braking zone) -> Red (too fast / late braking).
+ */
+export function updateDynamicRacingLineColors(
+  mesh: THREE.Mesh,
+  playerSampleIndex: number,
+  playerSpeedMs: number,
+): void {
+  const colorAttr = mesh.geometry.getAttribute('color') as THREE.BufferAttribute | undefined;
+  const peakCurvs = mesh.userData.peakCurvs as Float32Array | undefined;
+  const n = (mesh.userData.sampleCount as number) || 0;
+  if (!colorAttr || !peakCurvs || n <= 0) return;
+
+  const speedKmh = playerSpeedMs * 3.6;
+  const arr = colorAttr.array as Float32Array;
+  const windowAhead = 46;
+
+  for (let offset = -4; offset <= windowAhead; offset++) {
+    const i = ((playerSampleIndex + offset) % n + n) % n;
+    const curv = peakCurvs[i];
+    // Estimate ideal safe speed for this curvature
+    const idealKmh = curv >= 0.24 ? 72 : curv >= 0.14 ? 112 : curv >= 0.08 ? 162 : 340;
+    const distNorm = Math.max(0, 1 - Math.max(0, offset) / windowAhead);
+
+    let r = 0.14;
+    let g = 0.64;
+    let b = 0.99;
+
+    if (curv >= 0.08) {
+      const overspeed = (speedKmh - idealKmh) / Math.max(24, idealKmh * 0.4);
+      if (overspeed > 0.25 && distNorm > 0.22) {
+        // Too late / too fast -> bright red pulsing slightly by proximity
+        const t = Math.min(1, overspeed * 0.8 + distNorm * 0.25);
+        r = 0.98 * t + 0.96 * (1 - t);
+        g = 0.14 * t + 0.52 * (1 - t);
+        b = 0.14 * t + 0.08 * (1 - t);
+      } else if (overspeed > -0.18 || curv >= 0.16) {
+        // Braking / lift-off zone -> orange
+        const blend = Math.max(0, Math.min(1, (overspeed + 0.25) * 1.4 + (curv >= 0.19 ? 0.35 : 0)));
+        r = 0.14 + (0.98 - 0.14) * blend;
+        g = 0.64 + (0.55 - 0.64) * blend;
+        b = 0.99 + (0.08 - 0.99) * blend;
+      }
+    }
+
+    const base = i * 6;
+    arr[base] = r;
+    arr[base + 1] = g;
+    arr[base + 2] = b;
+    arr[base + 3] = r;
+    arr[base + 4] = g;
+    arr[base + 5] = b;
+    if (i === 0) {
+      const endBase = n * 6;
+      arr[endBase] = r;
+      arr[endBase + 1] = g;
+      arr[endBase + 2] = b;
+      arr[endBase + 3] = r;
+      arr[endBase + 4] = g;
+      arr[endBase + 5] = b;
+    }
+  }
+  colorAttr.needsUpdate = true;
 }

@@ -47,6 +47,32 @@ export function getXpMultiplier(progress: PlayerProgress): number {
   return 1 + xpLvl * 0.18;
 }
 
+export const RACE_LAP_OPTIONS = [1, 3, 5, 10] as const;
+export type RaceLapOption = (typeof RACE_LAP_OPTIONS)[number];
+
+/**
+ * Progressive reward multipliers for selectable race lengths.
+ * Per-lap efficiency strictly increases with distance:
+ * 1 lap  -> 0.30 / lap (0.30x total)
+ * 3 laps -> 0.333 / lap (1.00x total, baseline)
+ * 5 laps -> 0.39 / lap (1.95x total, +17% per lap)
+ * 10 laps -> 0.48 / lap (4.80x total, +44% per lap)
+ */
+export function getLapRewardMultiplier(lapCount = 3): { cashMult: number; xpMult: number; bonusPctPerLap: number } {
+  if (lapCount <= 1) return { cashMult: 0.3, xpMult: 0.3, bonusPctPerLap: -10 };
+  if (lapCount <= 3) return { cashMult: 1.0, xpMult: 1.0, bonusPctPerLap: 0 };
+  if (lapCount <= 5) return { cashMult: 1.95, xpMult: 1.9, bonusPctPerLap: 17 };
+  if (lapCount >= 10) return { cashMult: 4.8, xpMult: 4.6, bonusPctPerLap: 44 };
+  // Smooth fallback for any custom lap count
+  const ratio = lapCount / 3;
+  const eff = 1 + Math.min(0.44, Math.max(0, (lapCount - 3) * 0.063));
+  return {
+    cashMult: Number((ratio * eff).toFixed(2)),
+    xpMult: Number((ratio * (1 + (eff - 1) * 0.94)).toFixed(2)),
+    bonusPctPerLap: Math.round((eff - 1) * 100),
+  };
+}
+
 export function computeRaceReward(
   trackId: TrackId,
   difficulty: number,
@@ -54,17 +80,24 @@ export function computeRaceReward(
   eliminated: boolean,
   progress: PlayerProgress,
   ratingMultiplier = 1,
+  lapCount = 3,
 ): { cash: number; xp: number; won: boolean } {
   const track = TRACK_CATALOG[trackId];
+  const lapMult = getLapRewardMultiplier(lapCount);
   const baseByPos = [12000, 8000, 5500, 3800, 2600, 1800, 1200, 750];
   const rawCash = eliminated ? 400 : (baseByPos[Math.min(7, Math.max(0, position - 1))] ?? 750);
   const diffMult = 1 + (difficulty - 1) * 0.36;
   const cash = Math.round(
-    rawCash * track.rewardMultiplier * diffMult * getCashMultiplier(progress, false) * Math.max(0.25, ratingMultiplier),
+    rawCash *
+      track.rewardMultiplier *
+      diffMult *
+      lapMult.cashMult *
+      getCashMultiplier(progress, false) *
+      Math.max(0.25, ratingMultiplier),
   );
 
   const rawXp = eliminated ? 60 : Math.max(90, (9 - position) * 95);
-  const xp = Math.round(rawXp * track.rewardMultiplier * diffMult * getXpMultiplier(progress));
+  const xp = Math.round(rawXp * track.rewardMultiplier * diffMult * lapMult.xpMult * getXpMultiplier(progress));
   const won = !eliminated && position <= 3;
   return { cash, xp, won };
 }
@@ -230,6 +263,9 @@ export function normalizeProgress(parsed?: Partial<PlayerProgress> | null): Play
     carBuilds: mergedBuilds,
     unlockedEngineSwaps: parsed.unlockedEngineSwaps ?? {},
     carColors: parsed.carColors ?? {},
+    carLiveries: parsed.carLiveries ?? {},
+    savedLiveries: parsed.savedLiveries ?? {},
+    completedObjectives: Array.isArray(parsed.completedObjectives) ? parsed.completedObjectives : [],
     sandboxGierkowoz: { ...DEFAULT_GIERKOWOZ_SANDBOX, ...(parsed.sandboxGierkowoz ?? {}) },
     xpPerks: { ...base.xpPerks, ...(parsed.xpPerks ?? {}) } as Record<XpPerkId, number>,
     campaignProgress: { ...base.campaignProgress, ...(parsed.campaignProgress ?? {}) },

@@ -102,21 +102,34 @@
 .zelbet-card {
   background: rgba(14, 19, 30, 0.84);
   border: 1px solid rgba(148, 163, 184, 0.1);
-  transition: background-color 140ms ease, border-color 140ms ease, transform 140ms ease;
+  transition:
+    background-color 180ms cubic-bezier(0.16, 1, 0.3, 1),
+    border-color 180ms cubic-bezier(0.16, 1, 0.3, 1),
+    transform 180ms cubic-bezier(0.16, 1, 0.3, 1),
+    box-shadow 180ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 .zelbet-card:hover {
   background: rgba(21, 29, 44, 0.94);
-  border-color: rgba(56, 189, 248, 0.34);
+  border-color: rgba(56, 189, 248, 0.38);
+  transform: translateY(-1px);
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.34);
+}
+
+.zelbet-card:active {
+  transform: translateY(0) scale(0.99);
 }
 
 .zelbet-card-active {
   background:
-    linear-gradient(90deg, rgba(245, 158, 11, 0.14) 0%, rgba(16, 23, 37, 0.96) 52%, rgba(14, 21, 34, 0.96) 100%);
-  border: 1px solid rgba(251, 191, 36, 0.78);
+    linear-gradient(90deg, rgba(245, 158, 11, 0.16) 0%, rgba(16, 23, 37, 0.96) 54%, rgba(14, 21, 34, 0.96) 100%);
+  border: 1px solid rgba(251, 191, 36, 0.82);
   box-shadow:
-    inset 0 1px 0 rgba(253, 230, 138, 0.2),
-    0 8px 22px rgba(0, 0, 0, 0.46);
+    inset 0 1px 0 rgba(253, 230, 138, 0.24),
+    0 10px 26px rgba(0, 0, 0, 0.5);
+  transition:
+    border-color 180ms cubic-bezier(0.16, 1, 0.3, 1),
+    transform 180ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 .zelbet-keycap {
@@ -138,36 +151,167 @@
 }
 
 .zelbet-cta {
+  position: relative;
+  overflow: hidden;
   background-image: linear-gradient(135deg, #fde047 0%, #f59e0b 52%, #ea580c 100%);
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.42),
+    inset 0 1px 0 rgba(255, 255, 255, 0.44),
     0 12px 30px rgba(245, 158, 11, 0.34);
-  transition: transform 120ms ease, filter 120ms ease, box-shadow 120ms ease;
+  transition:
+    transform 180ms cubic-bezier(0.16, 1, 0.3, 1),
+    filter 180ms cubic-bezier(0.16, 1, 0.3, 1),
+    box-shadow 180ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.zelbet-cta::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(110deg, transparent 22%, rgba(255, 255, 255, 0.32) 48%, transparent 72%);
+  transform: translateX(-130%);
+  pointer-events: none;
+}
+
+.zelbet-cta:hover::after {
+  animation: zelbet-sheen 720ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
 .zelbet-cta:hover {
   filter: brightness(1.07);
+  transform: translateY(-2px);
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.5),
-    0 14px 34px rgba(245, 158, 11, 0.42);
+    inset 0 1px 0 rgba(255, 255, 255, 0.55),
+    0 16px 38px rgba(245, 158, 11, 0.45);
 }
 
 .zelbet-cta:active {
-  transform: translateY(1px);
+  transform: translateY(0) scale(0.985);
 }
 
 .zelbet-btn-ghost {
   background: rgba(22, 28, 40, 0.85);
   border: 1px solid rgba(255, 255, 255, 0.11);
-  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+  transition:
+    background-color 170ms cubic-bezier(0.16, 1, 0.3, 1),
+    border-color 170ms cubic-bezier(0.16, 1, 0.3, 1),
+    color 170ms cubic-bezier(0.16, 1, 0.3, 1),
+    transform 170ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 .zelbet-btn-ghost:hover {
-  background: rgba(32, 40, 56, 0.95);
-  border-color: rgba(255, 255, 255, 0.22);
+  background: rgba(32, 42, 60, 0.96);
+  border-color: rgba(255, 255, 255, 0.24);
+  transform: translateY(-1px);
+}
+
+.zelbet-btn-ghost:active {
+  transform: translateY(0) scale(0.975);
+}
+
+.zelbet-btn-spring {
+  transition:
+    transform 170ms cubic-bezier(0.16, 1, 0.3, 1),
+    background-color 170ms cubic-bezier(0.16, 1, 0.3, 1),
+    border-color 170ms cubic-bezier(0.16, 1, 0.3, 1),
+    color 170ms cubic-bezier(0.16, 1, 0.3, 1),
+    box-shadow 170ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.zelbet-btn-spring:hover:not(:disabled) {
+  transform: translateY(-1px);
+}
+
+.zelbet-btn-spring:active:not(:disabled) {
+  transform: translateY(0) scale(0.975);
 }
 
 .zelbet-divider {
   height: 1px;
   background: linear-gradient(90deg, rgba(255, 255, 255, 0) 0%, rgba(255, 255, 255, 0.12) 50%, rgba(255, 255, 255, 0) 100%);
+}
+
+@keyframes zelbet-sheen {
+  from {
+    transform: translateX(-130%);
+  }
+  to {
+    transform: translateX(130%);
+  }
+}
+
+@keyframes zelbet-enter-up {
+  from {
+    opacity: 0;
+    transform: translateY(14px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes zelbet-enter-left {
+  from {
+    opacity: 0;
+    transform: translateX(-20px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes zelbet-enter-right {
+  from {
+    opacity: 0;
+    transform: translateX(20px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes zelbet-enter-down {
+  from {
+    opacity: 0;
+    transform: translateY(-12px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.anim-enter-up {
+  animation: zelbet-enter-up 360ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.anim-enter-left {
+  animation: zelbet-enter-left 360ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.anim-enter-right {
+  animation: zelbet-enter-right 360ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.anim-enter-down {
+  animation: zelbet-enter-down 300ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.zelbet-drawer-left {
+  transition:
+    transform 340ms cubic-bezier(0.16, 1, 0.3, 1),
+    opacity 260ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.zelbet-drawer-closed {
+  transform: translateX(calc(-100% - 28px));
+  opacity: 0;
+  pointer-events: none;
+}
+
+.zelbet-drawer-open {
+  transform: translateX(0);
+  opacity: 1;
 }

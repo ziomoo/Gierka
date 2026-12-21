@@ -300,9 +300,33 @@ export function findClosestOnTrack(
   }
 
   const sample = samples[bestIdx];
-  const vx = x - sample.x;
-  const vz = z - sample.z;
-  const lateralOffset = vx * sample.rx + vz * sample.rz;
+  const prevS = samples[(bestIdx - 1 + n) % n];
+  const nextS = samples[(bestIdx + 1) % n];
+
+  // Smooth linear height interpolation along the spline segment to eliminate stair-step hopping/bouncing
+  const relX = x - sample.x;
+  const relZ = z - sample.z;
+  const along = relX * sample.tx + relZ * sample.tz;
+  let interpY = sample.y;
+  if (along >= 0) {
+    const segDx = nextS.x - sample.x;
+    const segDz = nextS.z - sample.z;
+    const segLen = Math.hypot(segDx, segDz);
+    if (segLen > 0.05) {
+      const frac = Math.max(0, Math.min(1, along / segLen));
+      interpY = sample.y + (nextS.y - sample.y) * frac;
+    }
+  } else {
+    const segDx = sample.x - prevS.x;
+    const segDz = sample.z - prevS.z;
+    const segLen = Math.hypot(segDx, segDz);
+    if (segLen > 0.05) {
+      const frac = Math.max(0, Math.min(1, -along / segLen));
+      interpY = sample.y + (prevS.y - sample.y) * frac;
+    }
+  }
+
+  const lateralOffset = relX * sample.rx + relZ * sample.rz;
   const absLateral = Math.abs(lateralOffset);
 
   const edgeThreshold = halfWidth - 2.6;
@@ -315,7 +339,7 @@ export function findClosestOnTrack(
     sample,
     lateralOffset,
     absLateral,
-    groundY: sample.y,
+    groundY: interpY,
     distSq: bestDistSq,
     nearEdge,
     offTrack,
@@ -478,27 +502,42 @@ export function getUpcomingTurnWarning(
   spline: TrackSpline,
   sampleIndex: number,
   carSpeedMs: number,
-): { hint: string | null; suggestedSpeedKmh: number | null } {
+): { hint: string | null; suggestedSpeedKmh: number | null; direction: 'left' | 'right' | null; urgency: number } {
   const n = spline.samples.length;
-  const lookDistSamples = Math.max(10, Math.min(26, Math.round((carSpeedMs * 1.4) / 3)));
+  const lookDistSamples = Math.max(10, Math.min(28, Math.round((carSpeedMs * 1.65) / 3)));
   let peakCurv = 0;
-  for (let i = 4; i <= lookDistSamples; i++) {
+  let peakOffset = 0;
+  for (let i = 3; i <= lookDistSamples; i++) {
     const s = spline.samples[(sampleIndex + i) % n];
     if (Math.abs(s.curvature) > Math.abs(peakCurv)) {
       peakCurv = s.curvature;
+      peakOffset = i;
     }
   }
 
   const absC = Math.abs(peakCurv);
-  if (absC < 0.08) return { hint: null, suggestedSpeedKmh: null };
-  const dir = peakCurv > 0 ? 'W PRAWO' : 'W LEWO';
+  if (absC < 0.08) {
+    return { hint: null, suggestedSpeedKmh: null, direction: null, urgency: 0 };
+  }
+  const direction: 'left' | 'right' = peakCurv > 0 ? 'right' : 'left';
+  const dirLabel = direction === 'right' ? 'W PRAWO' : 'W LEWO';
+  const speedKmh = carSpeedMs * 3.6;
+
+  let suggested = 165;
+  let hint = `SZYBKI ŁUK ${dirLabel}`;
   if (absC >= 0.24) {
-    return { hint: `NAWRÓT ${dir} — HAMUJ!`, suggestedSpeedKmh: 75 };
+    suggested = 75;
+    hint = `NAWRÓT ${dirLabel} — HAMUJ!`;
+  } else if (absC >= 0.14) {
+    suggested = 115;
+    hint = `OSTRY ZAKRĘT ${dirLabel}`;
   }
-  if (absC >= 0.14) {
-    return { hint: `OSTRY ZAKRĘT ${dir}`, suggestedSpeedKmh: 115 };
-  }
-  return { hint: `SZYBKI ŁUK ${dir}`, suggestedSpeedKmh: 165 };
+
+  const overspeed = (speedKmh - suggested) / Math.max(25, suggested * 0.42);
+  const proxBoost = 1 - Math.min(1, peakOffset / Math.max(1, lookDistSamples));
+  const urgency = Math.max(0, Math.min(1, overspeed * 0.72 + (overspeed > 0 ? proxBoost * 0.38 : 0)));
+
+  return { hint, suggestedSpeedKmh: suggested, direction, urgency };
 }
 
 export function checkObstaclesProximity(

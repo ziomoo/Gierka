@@ -17,7 +17,7 @@ import {
   XP_PERKS,
 } from './catalog';
 import { applyStickDeadzone, detectGamepadBrand, getGamepadGlyphs } from './gamepad';
-import { getTrackUnlockLevel, isTrackUnlockedForMode } from './progress';
+import { getLapRewardMultiplier, getTrackUnlockLevel, isTrackUnlockedForMode, RACE_LAP_OPTIONS } from './progress';
 import {
   computeAdjustedRaceStandings,
   computeCarStats,
@@ -31,11 +31,13 @@ import {
   FIXED_PHYSICS_DT,
   getGearMaxSpeedMs,
   recoverVehicleToTrack,
+  resolveCarToCarCollision,
   stepAiRival,
   stepVehiclePhysics,
 } from './physics';
 import { CAR_GAUGE_THEMES } from './gaugesConfig';
 import { detectMobileTouchDevice } from './mobileDetect';
+import { evaluateCompletedObjectives, extractTrackCornerMarkers } from './objectives';
 import {
   computeCarRating,
   computeRatingPayoutMultiplier,
@@ -44,7 +46,7 @@ import {
   MAX_CAR_RATING,
 } from './rating';
 import { exportEncryptedSaveCode, importEncryptedSaveCode } from './saveTransfer';
-import { DEFAULT_KEY_BINDINGS, detectKeyConflicts } from './settings';
+import { DEFAULT_GAME_SETTINGS, DEFAULT_KEY_BINDINGS, detectKeyConflicts } from './settings';
 import {
   applyRewardsToProgress,
   computeBossDuelReward,
@@ -1913,4 +1915,138 @@ test('Renamed vehicles, 12 new vehicles, EV single-speed drive, compatible swaps
   }
   assert.equal(rimac.gear, 1, 'EV single-speed drive must stay in gear 1 forward even with shiftUpPressed');
   assert.ok(Math.hypot(rimac.vx, rimac.vz) * 3.6 > 120, 'Rimac Nevera should accelerate rapidly on single-speed EV drive');
+});
+
+test('Toyota Yaris rename, gameplay settings defaults, and smooth groundY interpolation', () => {
+  assert.equal(CAR_CATALOG.kret_13.name, 'Toyota Yaris');
+  assert.equal(DEFAULT_GAME_SETTINGS.collisionsEnabled, true);
+  assert.equal(DEFAULT_GAME_SETTINGS.dynamicRacingLine, true);
+
+  // Check smooth linear groundY interpolation on elevated mountain track (Tatry)
+  const tatry = TRACK_CATALOG.tatry_morskie;
+  const spline = buildTrackSpline(tatry, 12);
+  let foundSlope = false;
+  for (let i = 0; i < spline.samples.length; i++) {
+    const a = spline.samples[i];
+    const b = spline.samples[(i + 1) % spline.samples.length];
+    if (Math.abs(b.y - a.y) > 0.08) {
+      const midX = (a.x + b.x) * 0.5;
+      const midZ = (a.z + b.z) * 0.5;
+      const info = findClosestOnTrack(spline, midX, midZ, false, i);
+      const midY = (a.y + b.y) * 0.5;
+      assert.ok(
+        Math.abs(info.groundY - midY) < Math.abs(b.y - a.y) * 0.45,
+        `Expected interpolated groundY (${info.groundY.toFixed(3)}) near midpoint (${midY.toFixed(3)})`,
+      );
+      foundSlope = true;
+      break;
+    }
+  }
+  assert.equal(foundSlope, true, 'Tatry track should contain a sloped spline segment');
+});
+
+test('resolveCarToCarCollision separates overlapping vehicles and transfers impulse', () => {
+  const track = TRACK_CATALOG.pierzchaly_ring;
+  const spline = buildTrackSpline(track);
+  const stats = computeCarStats('kret_13', createEmptyBuild('FWD'), 'campaign', DEFAULT_GIERKOWOZ_SANDBOX);
+  const car = createInitialVehicleState(spline, stats);
+  car.x = 10;
+  car.z = 0;
+  car.vx = 12;
+  car.vz = 0;
+
+  let pushedDx = 0;
+  const hit = resolveCarToCarCollision(car, 11.4, 0, 0, 0, 2.6, (dx) => {
+    pushedDx = dx;
+  });
+  assert.equal(hit, true);
+  assert.ok(car.x < 10, `Player should be pushed back left on X, got ${car.x}`);
+  assert.ok(pushedDx > 0, `Other car should be pushed right on X, got ${pushedDx}`);
+  assert.ok(car.vx < 12, `Player forward speed should drop after rear-end impact, got ${car.vx}`);
+});
+
+test('AI rivals receive off-track slowdown and +20s Żelbet fall penalty', () => {
+  const groundTrack = TRACK_CATALOG.pierzchaly_ring;
+  const gSpline = buildTrackSpline(groundTrack, 12);
+  const gBot = createAiRivals(gSpline, 1, ['Bot'], ['fiat_126p'])[0];
+  gBot.lateralTarget = gSpline.halfWidth + 4.5;
+  const s0 = gSpline.samples[gBot.sampleIndex];
+  gBot.x = s0.x + s0.rx * gBot.lateralTarget;
+  gBot.z = s0.z + s0.rz * gBot.lateralTarget;
+  gBot.speedMs = gBot.basePaceMs * 0.95;
+
+  for (let i = 0; i < 40; i++) {
+    stepAiRival(gBot, gSpline, groundTrack, gBot.totalProgress, 0.03, 2 + i * 0.03, false);
+  }
+  assert.equal(gBot.offTrackPenalty, true, 'Bot far off-track should flag offTrackPenalty');
+  assert.ok(gBot.speedMs <= gBot.basePaceMs * 0.72, `Bot off-track should slow down significantly, got ${gBot.speedMs.toFixed(2)}`);
+
+  const zelbet = TRACK_CATALOG.zelbet_master;
+  const zSpline = buildTrackSpline(zelbet, 12);
+  const zBot = createAiRivals(zSpline, 5, ['ZelbetBot'], ['bmw_e39'])[0];
+  const offOffset = zSpline.halfWidth + 5;
+  zBot.lateralTarget = offOffset;
+  const zs = zSpline.samples[zBot.sampleIndex];
+  zBot.x = zs.x + zs.rx * offOffset;
+  zBot.z = zs.z + zs.rz * offOffset;
+  stepAiRival(zBot, zSpline, zelbet, zBot.totalProgress, 0.03, 5, false);
+  assert.equal(zBot.penaltySec, 20, 'Bot falling off elevated Żelbet deck must receive +20s penalty');
+  assert.equal(zBot.speedMs, 0, 'Bot falling off Żelbet should respawn stopped safely');
+  const distFromCenter = Math.hypot(zBot.x - zs.x, zBot.z - zs.z);
+  assert.ok(distFromCenter < 2.0, `Bot should respawn near track center, got ${distFromCenter.toFixed(2)}m away`);
+});
+
+test('Bonus objectives evaluation and pre-race track corner marker extraction work cleanly', () => {
+  const evalRes = evaluateCompletedObjectives({
+    trackId: 'pierzchaly_ring',
+    carId: 'kret_13',
+    position: 1,
+    penaltySec: 0,
+    recoveryCount: 0,
+    eliminated: false,
+    totalDriftTimeSec: 6.2,
+    alreadyCompleted: [],
+  });
+  assert.equal(evalRes.newlyCompleted.length, 3, 'Winning Pierzchaly with Yaris, zero penalties, and 6.2s drift completes all 3 objectives');
+  assert.ok(evalRes.bonusCash > 10000 && evalRes.bonusXp > 500);
+
+  // Re-running with alreadyCompleted skips them
+  const repeat = evaluateCompletedObjectives({
+    trackId: 'pierzchaly_ring',
+    carId: 'kret_13',
+    position: 1,
+    penaltySec: 0,
+    recoveryCount: 0,
+    eliminated: false,
+    totalDriftTimeSec: 6.2,
+    alreadyCompleted: evalRes.newlyCompleted.map((o) => o.id),
+  });
+  assert.equal(repeat.newlyCompleted.length, 0);
+
+  const markers = extractTrackCornerMarkers(TRACK_CATALOG.nurburgring.controlPoints);
+  assert.ok(markers.length > 0, 'Nurburgring should expose corner markers for pre-race map preview');
+  assert.ok(markers.every((m) => m.suggestedKmh >= 60 && m.suggestedKmh <= 140));
+});
+
+test('Race lap options (1, 3, 5, 10) scale rewards progressively favoring longer races', () => {
+  assert.deepEqual([...RACE_LAP_OPTIONS], [1, 3, 5, 10]);
+  const prog = createInitialProgress();
+  const r1 = computeRaceReward('pierzchaly_ring', 1, 1, false, prog, 1, 1);
+  const r3 = computeRaceReward('pierzchaly_ring', 1, 1, false, prog, 1, 3);
+  const r5 = computeRaceReward('pierzchaly_ring', 1, 1, false, prog, 1, 5);
+  const r10 = computeRaceReward('pierzchaly_ring', 1, 1, false, prog, 1, 10);
+
+  // Total payout grows steeply with lap count
+  assert.ok(r1.cash < r3.cash && r3.cash < r5.cash && r5.cash < r10.cash);
+  assert.ok(r1.xp < r3.xp && r3.xp < r5.xp && r5.xp < r10.xp);
+
+  // Per-lap cash payout strictly increases for longer races (1 < 3 < 5 < 10)
+  assert.ok(r1.cash / 1 < r3.cash / 3, `Expected 1-lap per-lap cash (${r1.cash}) < 3-lap (${(r3.cash / 3).toFixed(1)})`);
+  assert.ok(r3.cash / 3 < r5.cash / 5, `Expected 3-lap per-lap cash < 5-lap`);
+  assert.ok(r5.cash / 5 < r10.cash / 10, `Expected 5-lap per-lap cash < 10-lap`);
+
+  assert.equal(getLapRewardMultiplier(1).cashMult, 0.3);
+  assert.equal(getLapRewardMultiplier(3).cashMult, 1.0);
+  assert.equal(getLapRewardMultiplier(5).cashMult, 1.95);
+  assert.equal(getLapRewardMultiplier(10).cashMult, 4.8);
 });

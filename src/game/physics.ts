@@ -152,6 +152,9 @@ export interface VehicleSimState {
   // Training & Drift Academy helpers
   trainingTurnHint: string | null;
   trainingSuggestedSpeedKmh: number | null;
+  upcomingTurnDir?: 'left' | 'right' | null;
+  upcomingTurnUrgency?: number;
+  totalDriftTimeSec?: number;
   drillProgressSec: number;
   drillCompleted: boolean;
   drillFeedback: string | null;
@@ -174,6 +177,8 @@ export interface AiRivalSim {
   totalProgress: number;
   finished: boolean;
   finishTimeSec: number;
+  penaltySec?: number;
+  offTrackPenalty?: boolean;
   eliminated: boolean;
   basePaceMs: number;
   skillFactor: number;
@@ -568,6 +573,9 @@ export function createInitialVehicleState(
     collisionCooldown: 0,
     trainingTurnHint: null,
     trainingSuggestedSpeedKmh: null,
+    upcomingTurnDir: null,
+    upcomingTurnUrgency: 0,
+    totalDriftTimeSec: 0,
     drillProgressSec: 0,
     drillCompleted: false,
     drillFeedback: null,
@@ -1348,16 +1356,22 @@ export function stepVehiclePhysics(
   state.sampleIndex = trackInfo.sampleIndex;
 
   if (boatInSea) {
-    const waveY = 0.05 + Math.sin(elapsedRaceSec * 2.8) * 0.08;
+    const waveY = 0.05 + Math.sin(elapsedRaceSec * 2.8) * 0.06;
     state.y += (waveY - state.y) * Math.min(1, dt * 8);
   } else {
-    state.y += (trackInfo.groundY - state.y) * Math.min(1, dt * 18);
+    // Critically damped vertical tracking to eliminate funny hopping over spline transitions
+    const dy = trackInfo.groundY - state.y;
+    const stepY = Math.abs(dy) < 0.002 ? dy : dy * Math.min(1, dt * 14);
+    state.y += stepY;
+    state.vy = 0;
   }
 
-  // Training corner callouts
+  // Training & Dynamic corner callouts
   const turnWarn = getUpcomingTurnWarning(spline, state.sampleIndex, totalSpeed);
   state.trainingTurnHint = turnWarn.hint;
   state.trainingSuggestedSpeedKmh = turnWarn.suggestedSpeedKmh;
+  state.upcomingTurnDir = turnWarn.direction;
+  state.upcomingTurnUrgency = turnWarn.urgency;
 
   if (trackInfo.fellOffZelbet) {
     state.fallingOff = true;
@@ -1555,6 +1569,7 @@ export function stepVehiclePhysics(
     state.lastDriftDirection = dir;
     state.timeSinceDriftEnd = 0;
     state.driftDurationSec += dt;
+    state.totalDriftTimeSec = (state.totalDriftTimeSec ?? 0) + dt;
 
     const durationMult = Math.min(5.0, 1.0 + state.driftDurationSec * 0.14 + state.transitionCount * 0.25);
     state.baseComboMult = Math.max(state.baseComboMult, Number(durationMult.toFixed(2)));
@@ -1851,12 +1866,12 @@ export function computeAdjustedRaceStandings(
     if (r.eliminated) continue;
     let rivalFinalTime: number;
     if (r.finished) {
-      rivalFinalTime = r.finishTimeSec;
+      rivalFinalTime = r.finishTimeSec + (r.penaltySec ?? 0);
     } else {
       const remainingFrac = Math.max(0, track.laps - r.totalProgress);
       const remainingMeters = remainingFrac * (totalDistMeters / Math.max(1, track.laps));
       const estPace = Math.max(14, r.speedMs > 5 ? (r.speedMs * 0.4 + r.basePaceMs * 0.6) : r.basePaceMs);
-      rivalFinalTime = elapsedRaceSec + remainingMeters / estPace;
+      rivalFinalTime = elapsedRaceSec + remainingMeters / estPace + (r.penaltySec ?? 0);
     }
     if (rivalFinalTime < playerAdjustedTimeSec) {
       aheadCount += 1;
@@ -1873,7 +1888,7 @@ export function computeAdjustedRaceStandings(
 
 /**
  * Computes true live race position (1..N) while the race is in progress,
- * ranking finished racers by finish time and active racers by total track progress.
+ * ranking finished racers by penalty-adjusted finish time and active racers by total track progress.
  */
 export function computeLiveRacePosition(
   player: VehicleSimState,
@@ -1883,7 +1898,7 @@ export function computeLiveRacePosition(
   for (const r of rivals) {
     if (r.eliminated) continue;
     if (player.finished && r.finished) {
-      if (r.finishTimeSec < player.finishTimeSec + player.penaltySec) aheadCount += 1;
+      if (r.finishTimeSec + (r.penaltySec ?? 0) < player.finishTimeSec + player.penaltySec) aheadCount += 1;
     } else if (!player.finished && r.finished) {
       aheadCount += 1;
     } else if (!player.finished && !r.finished) {
@@ -1891,6 +1906,56 @@ export function computeLiveRacePosition(
     }
   }
   return 1 + aheadCount;
+}
+
+/**
+ * Resolves soft car-to-car collision separation and impulse transfer.
+ * Returns true if contact occurred.
+ */
+export function resolveCarToCarCollision(
+  player: VehicleSimState,
+  otherX: number,
+  otherZ: number,
+  otherVx: number,
+  otherVz: number,
+  minDist = 2.55,
+  pushOther?: (dx: number, dz: number, dvx: number, dvz: number) => void,
+): boolean {
+  const dx = player.x - otherX;
+  const dz = player.z - otherZ;
+  const dist = Math.hypot(dx, dz);
+  if (dist >= minDist || dist < 0.001) return false;
+
+  const nx = dx / dist;
+  const nz = dz / dist;
+  const overlap = minDist - dist;
+  const playerShare = pushOther ? 0.55 : 0.9;
+  player.x += nx * overlap * playerShare;
+  player.z += nz * overlap * playerShare;
+
+  const rvx = player.vx - otherVx;
+  const rvz = player.vz - otherVz;
+  const velAlongNormal = rvx * nx + rvz * nz;
+
+  let dvx = 0;
+  let dvz = 0;
+  if (velAlongNormal < 0) {
+    const impulse = -velAlongNormal * 0.62;
+    player.vx += nx * impulse * playerShare;
+    player.vz += nz * impulse * playerShare;
+    dvx = -nx * impulse * (1 - playerShare);
+    dvz = -nz * impulse * (1 - playerShare);
+    if (Math.abs(velAlongNormal) > 5 && player.collisionCooldown <= 0) {
+      player.collisionCooldown = 0.28;
+      player.cameraTrauma = Math.min(1, player.cameraTrauma + 0.28);
+      player.hitFlashTimer = 0.05;
+    }
+  }
+
+  if (pushOther) {
+    pushOther(-nx * overlap * (1 - playerShare), -nz * overlap * (1 - playerShare), dvx, dvz);
+  }
+  return true;
 }
 
 export function createAiRivals(
@@ -2076,11 +2141,17 @@ export function stepAiRival(
 
   const gap = playerProgress - rival.totalProgress;
   const d = rival.difficulty ?? 4;
-  const minRb = d <= 2 ? 0.88 : 0.9;
-  const maxRb = d <= 2 ? 1.0 : d <= 4 ? 1.05 : 1.12;
-  const rubberBand = Math.max(minRb, Math.min(maxRb, 1 + gap * (d <= 2 ? 0.16 : 0.28)));
-  const rawTarget = rival.basePaceMs * cornerSlowdown * rubberBand * rival.skillFactor;
-  const targetSpeed = rival.maxSpeedMs ? Math.min(rival.maxSpeedMs, rawTarget) : rawTarget;
+  const minRb = d <= 2 ? 0.78 : d <= 4 ? 0.85 : 0.9;
+  const maxRb = d <= 2 ? 0.92 : d <= 4 ? 0.99 : 1.08;
+  const rubberBand = Math.max(minRb, Math.min(maxRb, 1 + gap * (d <= 2 ? 0.1 : d <= 4 ? 0.18 : 0.24)));
+
+  // Check current track boundaries for realistic bot off-track slowdown & Zelbet penalties
+  const preInfo = findClosestOnTrack(spline, rival.x, rival.z, track.isElevatedZelbet, rival.sampleIndex);
+  const offTrackMult = preInfo.offTrack && !track.isElevatedZelbet ? 0.66 : 1.0;
+  rival.offTrackPenalty = preInfo.offTrack;
+
+  const rawTarget = rival.basePaceMs * cornerSlowdown * rubberBand * rival.skillFactor * offTrackMult;
+  const targetSpeed = rival.maxSpeedMs ? Math.min(rival.maxSpeedMs * offTrackMult, rawTarget) : rawTarget;
 
   const maxAccel = rival.accelMs2 ?? 12.0;
   const maxBrake = Math.max(10.0, maxAccel * 1.45);
@@ -2095,8 +2166,19 @@ export function stepAiRival(
   rival.wheelSpinAngle += (rival.speedMs / 0.34) * dt;
 
   const info = findClosestOnTrack(spline, rival.x, rival.z, track.isElevatedZelbet, rival.sampleIndex);
-  rival.sampleIndex = info.sampleIndex;
-  rival.y += (info.groundY - rival.y) * Math.min(1, dt * 16);
+  if (info.fellOffZelbet) {
+    // Bots also suffer +20s penalty and safe respawn if they fall off elevated Zelbet tracks!
+    rival.penaltySec = (rival.penaltySec ?? 0) + 20;
+    const safeSample = spline.samples[info.sampleIndex];
+    rival.x = safeSample.x;
+    rival.z = safeSample.z;
+    rival.y = safeSample.y;
+    rival.heading = Math.atan2(safeSample.tz, safeSample.tx);
+    rival.speedMs = 0;
+  } else {
+    rival.sampleIndex = info.sampleIndex;
+    rival.y += (info.groundY - rival.y) * Math.min(1, dt * 14);
+  }
 
   // Mark mid-lap reached before allowing start/finish line crossing to count as a completed lap
   if (info.sample.t >= 0.35 && info.sample.t <= 0.75) {

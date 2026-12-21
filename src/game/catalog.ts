@@ -48,9 +48,9 @@ export const CAR_CATALOG: Record<CarId, CarDefinition> = {
   },
   kret_13: {
     id: 'kret_13',
-    name: 'Kret 1.3',
-    shortName: 'Kret 1.3',
-    tagline: 'Zwrotny, lekki miejski gruz FWD. Świetnie wchodzi w ciasne zakręty i wybacza błędy.',
+    name: 'Toyota Yaris',
+    shortName: 'Toyota Yaris',
+    tagline: 'Zwrotna, lekka miejska Toyota Yaris 1.3 VVT-i FWD. Świetnie wchodzi w ciasne zakręty i wybacza błędy.',
     carClass: 'gruz',
     price: 4800,
     defaultDrivetrain: 'FWD',

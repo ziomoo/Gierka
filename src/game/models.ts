@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { CAR_CATALOG } from './catalog';
-import { CarId } from './types';
+import { CarId, CarLiveryConfig } from './types';
 
 export interface CarModelRig {
   root: THREE.Group;
@@ -183,6 +183,7 @@ export function buildCarModel(
   rideHeightDrop = 0,
   tintOverride?: string,
   fastMaterial = false,
+  livery?: Partial<CarLiveryConfig>,
 ): CarModelRig {
   const def = CAR_CATALOG[carId];
   const { length, width, height, wheelRadius, wheelBase } = def.dimensions;
@@ -210,7 +211,7 @@ export function buildCarModel(
   root.add(shadowMesh);
 
   // Materials
-  const paintColor = new THREE.Color(tintOverride || def.primaryColor);
+  const paintColor = new THREE.Color(livery?.paintColor || tintOverride || def.primaryColor);
   const paintMat = fastMaterial
     ? new THREE.MeshStandardMaterial({
         color: paintColor,
@@ -1038,10 +1039,71 @@ export function buildCarModel(
     }
   }
 
+  // Custom Decal Liveries (racing stripes, side bands, number circle, chevron, hazard)
+  const decalStyle = livery?.decalStyle ?? 'none';
+  if (decalStyle !== 'none' && carId !== 'betoniarka_w16' && carId !== 'ursus_c330' && carId !== 'ursus_c360') {
+    const decalMat = new THREE.MeshStandardMaterial({
+      color: new THREE.Color(livery?.decalColor || '#f8fafc'),
+      metalness: 0.35,
+      roughness: 0.32,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+    });
+    const bodyTopY = height * 0.44;
+    const roofY = height * 0.87;
+    if (decalStyle === 'racing_stripes') {
+      for (const zOff of [-width * 0.12, width * 0.12]) {
+        const hoodStripe = new THREE.Mesh(new THREE.BoxGeometry(length * 0.94, 0.02, width * 0.095), decalMat);
+        hoodStripe.position.set(0, bodyTopY + 0.015, zOff);
+        bodyGroup.add(hoodStripe);
+        const roofStripe = new THREE.Mesh(new THREE.BoxGeometry(length * 0.44, 0.02, width * 0.095), decalMat);
+        roofStripe.position.set(-length * 0.06, roofY, zOff);
+        bodyGroup.add(roofStripe);
+      }
+    } else if (decalStyle === 'side_band') {
+      for (const side of [-1, 1]) {
+        const band = new THREE.Mesh(new THREE.BoxGeometry(length * 0.72, height * 0.11, 0.025), decalMat);
+        band.position.set(0, height * 0.24, side * (width * 0.505));
+        bodyGroup.add(band);
+      }
+    } else if (decalStyle === 'number_circle') {
+      const discGeo = new THREE.CylinderGeometry(height * 0.19, height * 0.19, 0.025, 18);
+      discGeo.rotateX(Math.PI / 2);
+      for (const side of [-1, 1]) {
+        const disc = new THREE.Mesh(discGeo, decalMat);
+        disc.position.set(length * 0.02, height * 0.27, side * (width * 0.508));
+        bodyGroup.add(disc);
+      }
+      const hoodDiscGeo = new THREE.CylinderGeometry(width * 0.2, width * 0.2, 0.02, 18);
+      const hoodDisc = new THREE.Mesh(hoodDiscGeo, decalMat);
+      hoodDisc.position.set(length * 0.26, bodyTopY + 0.015, 0);
+      bodyGroup.add(hoodDisc);
+    } else if (decalStyle === 'zelbet_chevron') {
+      for (const side of [-1, 1]) {
+        const wing = new THREE.Mesh(new THREE.BoxGeometry(length * 0.28, 0.022, width * 0.1), decalMat);
+        wing.position.set(length * 0.24, bodyTopY + 0.016, side * width * 0.16);
+        wing.rotation.y = side * 0.45;
+        bodyGroup.add(wing);
+      }
+    } else if (decalStyle === 'hazard') {
+      const stripeW = width * 0.11;
+      const darkMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.7 });
+      for (let i = -3; i <= 3; i++) {
+        const mat = Math.abs(i) % 2 === 0 ? decalMat : darkMat;
+        const barF = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.11, stripeW), mat);
+        barF.position.set(length * 0.505, 0.16, i * stripeW);
+        const barR = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.11, stripeW), mat);
+        barR.position.set(-length * 0.505, 0.16, i * stripeW);
+        bodyGroup.add(barF, barR);
+      }
+    }
+  }
+
   // 4 or 6 Detailed Wheel + Brake Assemblies (Front have steering pivots!)
   const wheelWidth = Math.min(0.36, width * (isSixWheel ? 0.2 : 0.165));
-  const rimHex =
-    carId === 'bmw_e39' || carId === 'gierkowoz' || carId === 'husar_x' || carId === 'barka_6x6'
+  const rimHex = livery?.rimColor
+    ? new THREE.Color(livery.rimColor).getHex()
+    : carId === 'bmw_e39' || carId === 'gierkowoz' || carId === 'husar_x' || carId === 'barka_6x6'
       ? 0xf59e0b
       : carId === 'toyota_supra_mk4' || carId === 'bugatti_veyron' || carId === 'blysk_1000'
         ? 0xe2e8f0

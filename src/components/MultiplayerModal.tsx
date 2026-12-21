@@ -34,6 +34,7 @@ interface MultiplayerModalProps {
   onJoinRoom: (code: string) => void;
   onLeaveRoom: () => void;
   onSelectTrack: (trackId: TrackId) => void;
+  onSetCollisions?: (enabled: boolean) => void;
   onToggleReady: (ready: boolean) => void;
   onStartRace: () => void;
   onResetRoom: () => void;
@@ -55,6 +56,7 @@ export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
   onJoinRoom,
   onLeaveRoom,
   onSelectTrack,
+  onSetCollisions,
   onToggleReady,
   onStartRace,
   onResetRoom,
@@ -437,6 +439,33 @@ export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
                       );
                     })}
                   </div>
+                </div>
+
+                {/* Collision toggle (host controlled, visible to all) */}
+                <div className="flex items-center justify-between rounded-xl border border-zinc-800 bg-[#181c24] px-3.5 py-2.5">
+                  <div>
+                    <div className="text-xs font-black uppercase tracking-wider text-zinc-200">
+                      Kolizje między graczami
+                    </div>
+                    <div className="text-[10px] text-zinc-400">
+                      {isHost
+                        ? 'Jako host możesz włączyć kontakt fizyczny lub tryb duchów.'
+                        : 'Ustawienie kontrolowane przez hosta pokoju.'}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    data-testid="mp-collisions-toggle"
+                    disabled={!isHost || room.phase !== 'lobby'}
+                    onClick={() => onSetCollisions?.(!(room.collisionsEnabled ?? true))}
+                    className={`rounded-lg border px-3 py-1.5 text-[11px] font-black uppercase tracking-wider transition disabled:opacity-65 cursor-pointer ${
+                      (room.collisionsEnabled ?? true)
+                        ? 'border-emerald-500/60 bg-emerald-500/15 text-emerald-300'
+                        : 'border-rose-500/50 bg-rose-500/15 text-rose-300'
+                    }`}
+                  >
+                    {(room.collisionsEnabled ?? true) ? 'WŁĄCZONE' : 'WYŁĄCZONE'}
+                  </button>
                 </div>
 
                 {/* Action buttons */}

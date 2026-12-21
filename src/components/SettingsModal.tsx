@@ -267,6 +267,56 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </section>
           </div>
 
+          {/* 1b. Gameplay: Collisions & Dynamic Racing Line */}
+          <section className="bg-[#141821] border border-white/10 rounded-xl p-4 space-y-3">
+            <div className="flex items-center gap-2 text-xs font-display font-bold uppercase tracking-wider text-[#f59e0b]">
+              <Gamepad2 className="w-4 h-4" /> Rozgrywka i Pomocnicy Jazdy
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              <div className="flex items-center justify-between gap-3 bg-[#10141c] border border-white/8 rounded-lg px-3.5 py-2.5">
+                <div>
+                  <div className="text-xs font-bold text-white">Kolizje między pojazdami</div>
+                  <div className="text-[11px] text-[#94a3b8]">
+                    Włącz kontakt z botami/graczami albo jedź w trybie duchów.
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  data-testid="settings-collisions-toggle"
+                  onClick={() => onUpdateSettings({ collisionsEnabled: !(settings.collisionsEnabled ?? true) })}
+                  className={`px-3 py-1.5 rounded-lg text-[11px] font-display font-bold uppercase cursor-pointer shrink-0 border transition-colors ${
+                    (settings.collisionsEnabled ?? true)
+                      ? 'bg-[#122a1c] border-[#22c55e]/60 text-[#4ade80]'
+                      : 'bg-[#2a1418] border-[#ef4444]/50 text-[#f87171]'
+                  }`}
+                >
+                  {(settings.collisionsEnabled ?? true) ? 'WŁĄCZONE' : 'WYŁĄCZONE'}
+                </button>
+              </div>
+
+              <div className="flex items-center justify-between gap-3 bg-[#10141c] border border-white/8 rounded-lg px-3.5 py-2.5">
+                <div>
+                  <div className="text-xs font-bold text-white">Dynamiczna linia toru i hamowania</div>
+                  <div className="text-[11px] text-[#94a3b8]">
+                    Niebieska linia jazdy zmieniająca się w pomarańczową i czerwoną przed zakrętem.
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  data-testid="settings-racing-line-toggle"
+                  onClick={() => onUpdateSettings({ dynamicRacingLine: !(settings.dynamicRacingLine ?? true) })}
+                  className={`px-3 py-1.5 rounded-lg text-[11px] font-display font-bold uppercase cursor-pointer shrink-0 border transition-colors ${
+                    (settings.dynamicRacingLine ?? true)
+                      ? 'bg-[#0f2436] border-[#38bdf8]/60 text-[#7dd3fc]'
+                      : 'bg-[#232733] border-white/15 text-[#94a3b8]'
+                  }`}
+                >
+                  {(settings.dynamicRacingLine ?? true) ? 'WŁĄCZONA' : 'WYŁĄCZONA'}
+                </button>
+              </div>
+            </div>
+          </section>
+
           {/* 2. Touch Controls */}
           <section className="bg-[#141821] border border-white/10 rounded-xl p-4 space-y-3">
             <div className="flex items-center justify-between gap-2">

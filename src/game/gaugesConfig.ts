@@ -61,8 +61,8 @@ export const CAR_GAUGE_THEMES: Record<CarId, CarGaugeTheme> = {
   },
   kret_13: {
     carId: 'kret_13',
-    clusterTitle: 'Tachometr Miejski 1.3 MPI',
-    eraTag: 'FSO / Hatchback',
+    clusterTitle: 'Toyota Yaris 1.3 VVT-i',
+    eraTag: 'Japonia / Hatchback',
     dialBg: '#12161b',
     dialInnerBg: '#1b222a',
     bezelColor: '#475569',

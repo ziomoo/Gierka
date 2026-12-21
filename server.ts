@@ -50,6 +50,7 @@ interface ServerRoom {
   trackId: TrackId;
   hostId: string;
   startedAtMs: number | null;
+  collisionsEnabled: boolean;
   createdAtMs: number;
   players: Map<string, RoomPlayer>;
   poseDirty: boolean;
@@ -134,6 +135,7 @@ function serializeRoom(room: ServerRoom): MpRoomState {
     trackId: room.trackId,
     hostId: room.hostId,
     startedAtMs: room.startedAtMs,
+    collisionsEnabled: room.collisionsEnabled,
     players,
   };
 }
@@ -223,6 +225,7 @@ function handleClientMessage(client: ConnectedClient, rawText: string): void {
         trackId,
         hostId: client.id,
         startedAtMs: null,
+        collisionsEnabled: true,
         createdAtMs: Date.now(),
         players: new Map([[client.id, player]]),
         poseDirty: false,
@@ -288,6 +291,15 @@ function handleClientMessage(client: ConnectedClient, rawText: string): void {
       if (!room || room.hostId !== client.id || room.phase !== 'lobby') return;
       if (!ALLOWED_RACE_TRACKS.has(msg.trackId)) return;
       room.trackId = msg.trackId;
+      broadcastToRoom(room, { type: 'room:state', room: serializeRoom(room) });
+      return;
+    }
+
+    case 'room:setCollisions': {
+      if (!client.roomCode) return;
+      const room = rooms.get(client.roomCode);
+      if (!room || room.hostId !== client.id || room.phase !== 'lobby') return;
+      room.collisionsEnabled = Boolean(msg.enabled);
       broadcastToRoom(room, { type: 'room:state', room: serializeRoom(room) });
       return;
     }

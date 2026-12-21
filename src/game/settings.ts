@@ -57,6 +57,8 @@ export const DEFAULT_GAME_SETTINGS: GameSettings = {
   touchSteerStyle: 'buttons',
   autoThrottleOnShift: true,
   forceTouchControlsOnHybrid: false,
+  collisionsEnabled: true,
+  dynamicRacingLine: true,
   keyBindings: { ...DEFAULT_KEY_BINDINGS },
 };
 
@@ -103,6 +105,14 @@ export function normalizeSettings(input?: Partial<GameSettings> | null): GameSet
       typeof s.forceTouchControlsOnHybrid === 'boolean'
         ? s.forceTouchControlsOnHybrid
         : DEFAULT_GAME_SETTINGS.forceTouchControlsOnHybrid,
+    collisionsEnabled:
+      typeof s.collisionsEnabled === 'boolean'
+        ? s.collisionsEnabled
+        : DEFAULT_GAME_SETTINGS.collisionsEnabled,
+    dynamicRacingLine:
+      typeof s.dynamicRacingLine === 'boolean'
+        ? s.dynamicRacingLine
+        : DEFAULT_GAME_SETTINGS.dynamicRacingLine,
     keyBindings: mergedBindings,
   };
 }
