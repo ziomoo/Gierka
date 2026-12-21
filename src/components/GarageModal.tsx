@@ -4,11 +4,14 @@ import {
   ArrowUpDown,
   Bookmark,
   Check,
+  ChevronLeft,
+  ChevronRight,
   Cpu,
   Gauge,
   Lock,
   Move,
   Palette,
+  RefreshCw,
   RotateCw,
   Search,
   Sliders,
@@ -101,7 +104,7 @@ const CLASS_FILTERS: Array<{ id: 'all' | CarClass; label: string }> = [
 ];
 
 type GarageSortKey = 'default' | 'price_asc' | 'price_desc' | 'pi_desc' | 'pi_asc' | 'hp_desc';
-type GarageRightTab = 'livery' | 'engine' | 'tires' | 'parts';
+type GarageRightTab = 'livery' | 'swaps' | 'engine' | 'tires' | 'parts';
 
 export const GarageModal: React.FC<GarageModalProps> = ({
   mode,
@@ -127,6 +130,7 @@ export const GarageModal: React.FC<GarageModalProps> = ({
 }) => {
   const [editingPreset, setEditingPreset] = useState<BuildPresetType>(initialPreset);
   const [rightTab, setRightTab] = useState<GarageRightTab>('livery');
+  const [rightCollapsed, setRightCollapsed] = useState(false);
   const [classFilter, setClassFilter] = useState<'all' | CarClass>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [sortBy, setSortBy] = useState<GarageSortKey>('default');
@@ -257,7 +261,7 @@ export const GarageModal: React.FC<GarageModalProps> = ({
       </header>
 
       {/* Main Split: Left Car List Drawer + Open 3D Center Viewport + Right Tuning/Livery Drawer */}
-      <div className="flex-1 flex flex-col lg:flex-row justify-between items-stretch gap-3 min-h-0">
+      <div className="relative flex-1 flex flex-col lg:flex-row justify-between items-stretch gap-3 min-h-0">
         {/* LEFT DRAWER: Search, Filter & Vehicle Selector */}
         <aside className="pointer-events-auto anim-enter-left w-full lg:w-[282px] xl:w-[300px] shrink-0 zelbet-panel rounded-2xl overflow-hidden flex flex-col max-h-[38vh] lg:max-h-full min-h-0">
           <div className="zelbet-hazard-bar h-0.5 w-full shrink-0" />
@@ -394,9 +398,9 @@ export const GarageModal: React.FC<GarageModalProps> = ({
             data-testid="garage-camera-controls"
             className="pointer-events-auto anim-enter-up zelbet-panel-soft rounded-xl px-2.5 py-1.5 flex items-center gap-2 text-[10.5px] text-[#cbd5e1]"
           >
-            <span className="hidden xl:inline-flex items-center gap-1 text-[#94a3b8] pr-1 border-r border-white/10 whitespace-nowrap">
-              <Move className="w-3.5 h-3.5 text-[#38bdf8]" />
-              Przeciągnij: obrót · Auto-obrót po 10 s
+            <span className="hidden xl:inline-flex items-center gap-1.5 text-[#94a3b8] pr-2.5 border-r border-white/10 whitespace-nowrap shrink-0">
+              <Move className="w-3.5 h-3.5 text-[#38bdf8] shrink-0" />
+              Obrót myszą · Auto 10s
             </span>
             <button
               type="button"
@@ -438,9 +442,53 @@ export const GarageModal: React.FC<GarageModalProps> = ({
           </div>
         </div>
 
-        {/* RIGHT DRAWER: Equip/Buy, Stats Comparison, Tabs (Lakier / Silnik / Opony / Części) */}
-        <aside className="pointer-events-auto anim-enter-right w-full lg:w-[348px] xl:w-[378px] shrink-0 zelbet-panel rounded-2xl overflow-hidden flex flex-col max-h-[50vh] lg:max-h-full min-h-0">
+        {/* Floating Right Reopen Handle (when right drawer is collapsed) */}
+        {rightCollapsed && (
+          <button
+            type="button"
+            data-testid="garage-expand-right"
+            onClick={() => setRightCollapsed(false)}
+            aria-label="Pokaż panel tuningu"
+            className="hidden lg:flex pointer-events-auto anim-enter-right fixed right-3 sm:right-4 top-1/2 -translate-y-1/2 z-40 zelbet-panel rounded-xl px-2.5 py-3 flex-col items-center gap-1.5 text-[#fbbf24] hover:text-white cursor-pointer zelbet-btn-spring"
+          >
+            <ChevronLeft className="w-4 h-4" />
+            <span className="font-display text-[10px] font-bold uppercase tracking-widest [writing-mode:vertical-rl]">
+              Tuning
+            </span>
+          </button>
+        )}
+
+        {/* RIGHT DRAWER: Equip/Buy, Stats Comparison, Tabs (Wygląd / Swapy / Silnik / Opony / Części) */}
+        <div
+          className={`hidden lg:block shrink-0 transition-[width] duration-300 ease-out ${
+            rightCollapsed ? 'lg:w-0' : 'lg:w-[356px] xl:w-[388px]'
+          }`}
+          aria-hidden="true"
+        />
+        <aside
+          className={`pointer-events-auto w-full lg:w-[356px] xl:w-[388px] lg:absolute lg:right-0 lg:top-0 lg:bottom-0 shrink-0 zelbet-panel rounded-2xl overflow-hidden flex flex-col max-h-[50vh] lg:max-h-full min-h-0 transition-[transform,opacity] duration-300 ease-out ${
+            rightCollapsed
+              ? 'lg:translate-x-[calc(100%+28px)] lg:opacity-0 lg:pointer-events-none'
+              : 'lg:translate-x-0 lg:opacity-100'
+          }`}
+        >
           <div className="zelbet-hazard-bar h-0.5 w-full shrink-0" />
+          <div className="hidden lg:flex items-center justify-between px-3 py-1.5 bg-[#0b0f17] border-b border-white/8 shrink-0">
+            <span className="font-display text-[10px] font-bold uppercase tracking-widest text-[#94a3b8]">
+              Panel Tuningu
+            </span>
+            <button
+              type="button"
+              data-testid="garage-collapse-right"
+              onClick={() => setRightCollapsed(true)}
+              title="Schowaj panel"
+              aria-label="Schowaj panel tuningu"
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#161c28] hover:bg-[#232d40] text-[10px] font-display font-bold uppercase tracking-wider text-[#cbd5e1] hover:text-white cursor-pointer zelbet-btn-spring"
+            >
+              Schowaj
+              <ChevronRight className="w-3.5 h-3.5 text-[#f59e0b]" />
+            </button>
+          </div>
 
           {/* Selected Car Top Block */}
           <div className="p-3 border-b border-white/10 space-y-2.5 bg-[#10151f]/95 shrink-0">
@@ -572,9 +620,10 @@ export const GarageModal: React.FC<GarageModalProps> = ({
                   Build: Drift
                 </button>
               </div>
-              <div className="grid grid-cols-4 gap-1 bg-[#090d14] p-1 rounded-lg border border-white/8">
+              <div className="grid grid-cols-5 gap-1 bg-[#090d14] p-1 rounded-lg border border-white/8">
                 {[
                   { id: 'livery' as GarageRightTab, label: 'Wygląd', Icon: Palette },
+                  { id: 'swaps' as GarageRightTab, label: 'Swapy', Icon: RefreshCw },
                   { id: 'engine' as GarageRightTab, label: 'Silnik', Icon: Cpu },
                   { id: 'tires' as GarageRightTab, label: 'Opony', Icon: Gauge },
                   { id: 'parts' as GarageRightTab, label: 'Części', Icon: Wrench },
@@ -584,11 +633,11 @@ export const GarageModal: React.FC<GarageModalProps> = ({
                     type="button"
                     data-testid={`garage-tab-${id}`}
                     onClick={() => setRightTab(id)}
-                    className={`flex items-center justify-center gap-1 py-1.5 rounded-md font-display font-bold text-[10px] uppercase tracking-wide cursor-pointer zelbet-btn-spring ${
+                    className={`flex items-center justify-center gap-0.5 py-1.5 px-0.5 rounded-md font-display font-bold text-[9px] sm:text-[9.5px] uppercase tracking-tight whitespace-nowrap cursor-pointer zelbet-btn-spring ${
                       rightTab === id ? 'bg-[#1f293b] text-[#fbbf24] border border-[#f59e0b]/45' : 'text-[#94a3b8] hover:text-white'
                     }`}
                   >
-                    <Icon className="w-3 h-3" />
+                    <Icon className="w-2.5 h-2.5 shrink-0" />
                     {label}
                   </button>
                 ))}
@@ -875,72 +924,91 @@ export const GarageModal: React.FC<GarageModalProps> = ({
                   </div>
                 </div>
               </div>
-            ) : rightTab === 'engine' ? (
-              <div className="space-y-3">
-                <div className="space-y-2">
-                  <div className="text-[10px] uppercase tracking-wider text-[#f59e0b] font-bold">Swapy Silnika</div>
-                  {compatibleSwaps.map((swapId) => {
-                    const eng = ENGINE_SWAP_CATALOG[swapId];
-                    const isEquipped = currentSwapId === swapId;
-                    const isUnlocked = isFreeMode || swapId === 'stock' || unlockedSwapsForCar.includes(swapId);
-                    const swapPrice = isFreeMode ? 0 : getDiscountedPrice(eng.price, progress);
-                    const canAfford = isUnlocked || progress.cash >= swapPrice;
-                    const nextSim = !isEquipped
-                      ? computeCarStats(
-                          selectedCar,
-                          {
-                            ...activeBuild,
-                            engineSwap: swapId,
-                            engineParts: { intake: 0, internals: 0, forcedInduction: 0, ecuFuel: 0 },
-                          },
-                          mode,
-                          progress.sandboxGierkowoz,
-                          progress,
-                        )
-                      : null;
-                    const dPi = nextSim ? computeCarRating(nextSim) - selectedRating : 0;
+            ) : rightTab === 'swaps' ? (
+              <div className="space-y-2.5" data-testid="garage-swaps-panel">
+                <div className="flex items-center justify-between text-[10px] uppercase tracking-wider font-bold">
+                  <span className="text-[#f59e0b]">Swapy Silnika</span>
+                  <span className="font-mono-tech text-[#94a3b8]">{compatibleSwaps.length} opcji</span>
+                </div>
+                {compatibleSwaps.map((swapId) => {
+                  const eng = ENGINE_SWAP_CATALOG[swapId];
+                  const isEquipped = currentSwapId === swapId;
+                  const isUnlocked = isFreeMode || swapId === 'stock' || unlockedSwapsForCar.includes(swapId);
+                  const swapPrice = isFreeMode ? 0 : getDiscountedPrice(eng.price, progress);
+                  const canAfford = isUnlocked || progress.cash >= swapPrice;
+                  const nextSim = !isEquipped
+                    ? computeCarStats(
+                        selectedCar,
+                        {
+                          ...activeBuild,
+                          engineSwap: swapId,
+                          engineParts: { intake: 0, internals: 0, forcedInduction: 0, ecuFuel: 0 },
+                        },
+                        mode,
+                        progress.sandboxGierkowoz,
+                        progress,
+                      )
+                    : null;
+                  const dPi = nextSim ? computeCarRating(nextSim) - selectedRating : 0;
 
-                    return (
-                      <div
-                        key={swapId}
-                        className={`rounded-xl border p-2.5 space-y-1.5 ${
-                          isEquipped ? 'bg-[#222836] border-[#f59e0b]' : 'bg-[#12161f] border-white/10'
-                        }`}
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <span
-                            className="text-[9px] font-mono-tech font-bold uppercase px-1.5 py-0.5 rounded text-[#0b0e14]"
-                            style={{ backgroundColor: eng.badgeColor }}
-                          >
-                            T{eng.tier} · MAX {eng.maxPartLevel}
-                          </span>
-                          {isEquipped && <span className="text-[9.5px] font-bold uppercase text-[#4ade80]">Aktywny</span>}
-                        </div>
-                        <div className="font-display font-bold text-xs text-white">{eng.name}</div>
-                        {nextSim && (
-                          <div className="text-[10px] font-mono-tech text-[#7dd3fc]">
-                            {stats.horsepower} → <strong className="text-white">{nextSim.horsepower} KM</strong> · PI{' '}
-                            <strong className={dPi >= 0 ? 'text-[#4ade80]' : 'text-[#f87171]'}>
-                              {dPi >= 0 ? `+${dPi}` : dPi}
-                            </strong>
-                          </div>
-                        )}
-                        {!isEquipped && (
-                          <button
-                            type="button"
-                            disabled={!canAfford}
-                            onClick={() => onSelectEngineSwap(selectedCar, editingPreset, swapId, swapPrice, eng.maxPartLevel)}
-                            className="w-full py-1.5 rounded-lg bg-[#f59e0b] hover:bg-[#fbbf24] disabled:bg-[#2a303d] disabled:text-[#64748b] text-[#0b0e14] font-display font-bold text-[10.5px] uppercase cursor-pointer disabled:cursor-not-allowed zelbet-btn-spring"
-                          >
-                            {isUnlocked ? 'Zamontuj Silnik' : `Kup · ${swapPrice.toLocaleString('pl-PL')} PLN`}
-                          </button>
-                        )}
+                  return (
+                    <div
+                      key={swapId}
+                      data-testid={`engine-swap-${swapId}`}
+                      className={`rounded-xl border p-2.5 space-y-1.5 ${
+                        isEquipped ? 'bg-[#222836] border-[#f59e0b]' : 'bg-[#12161f] border-white/10'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span
+                          className="text-[9px] font-mono-tech font-bold uppercase px-1.5 py-0.5 rounded text-[#0b0e14]"
+                          style={{ backgroundColor: eng.badgeColor }}
+                        >
+                          T{eng.tier} · MAX {eng.maxPartLevel}
+                        </span>
+                        {isEquipped && <span className="text-[9.5px] font-bold uppercase text-[#4ade80]">Aktywny</span>}
                       </div>
-                    );
-                  })}
+                      <div className="font-display font-bold text-xs text-white">{eng.name}</div>
+                      {nextSim && (
+                        <div className="text-[10px] font-mono-tech text-[#7dd3fc]">
+                          {stats.horsepower} → <strong className="text-white">{nextSim.horsepower} KM</strong> · PI{' '}
+                          <strong className={dPi >= 0 ? 'text-[#4ade80]' : 'text-[#f87171]'}>
+                            {dPi >= 0 ? `+${dPi}` : dPi}
+                          </strong>
+                        </div>
+                      )}
+                      {!isEquipped && (
+                        <button
+                          type="button"
+                          disabled={!canAfford}
+                          onClick={() => onSelectEngineSwap(selectedCar, editingPreset, swapId, swapPrice, eng.maxPartLevel)}
+                          className="w-full py-1.5 rounded-lg bg-[#f59e0b] hover:bg-[#fbbf24] disabled:bg-[#2a303d] disabled:text-[#64748b] text-[#0b0e14] font-display font-bold text-[10.5px] uppercase cursor-pointer disabled:cursor-not-allowed zelbet-btn-spring"
+                        >
+                          {isUnlocked ? 'Zamontuj Silnik' : `Kup · ${swapPrice.toLocaleString('pl-PL')} PLN`}
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            ) : rightTab === 'engine' ? (
+              <div className="space-y-2.5" data-testid="garage-engine-panel">
+                <div className="rounded-xl bg-[#101622] border border-[#f59e0b]/35 p-2.5 flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="text-[9px] uppercase tracking-wider text-[#f59e0b] font-bold">Zamontowany silnik</div>
+                    <div className="font-display text-xs font-bold text-white truncate">{currentEngineDef.name}</div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setRightTab('swaps')}
+                    className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-[#1f293b] hover:bg-[#2a374f] border border-[#f59e0b]/45 text-[9.5px] font-display font-bold uppercase text-[#fbbf24] shrink-0 cursor-pointer zelbet-btn-spring"
+                  >
+                    <RefreshCw className="w-2.5 h-2.5" />
+                    Zmień swap
+                  </button>
                 </div>
 
-                <div className="space-y-2 pt-2 border-t border-white/10">
+                <div className="space-y-2">
                   <div className="flex justify-between text-[10px] uppercase tracking-wider text-[#cbd5e1] font-bold">
                     <span>Części Silnika</span>
                     <span className="text-[#f59e0b] font-mono-tech">Max Poz. {currentEngineDef.maxPartLevel}/5</span>

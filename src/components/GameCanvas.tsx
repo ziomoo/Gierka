@@ -1,6 +1,11 @@
 import React, { useEffect, useRef } from 'react';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { SSAOPass } from 'three/addons/postprocessing/SSAOPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { RacingAudioEngine } from '../game/audio';
 import { AI_RIVAL_NAMES, CAR_CATALOG, TRACK_CATALOG } from '../game/catalog';
 import { GamepadBrand, GamepadManager } from '../game/gamepad';
@@ -296,8 +301,85 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     );
 
     const pmremGenerator = new THREE.PMREMGenerator(renderer);
-    scene.environment = pmremGenerator.fromScene(new RoomEnvironment(), 0.04).texture;
+    const studioEnvTexture = pmremGenerator.fromScene(new RoomEnvironment(), 0.04).texture;
     pmremGenerator.dispose();
+    scene.environment = studioEnvTexture;
+    scene.environmentIntensity = 1.05;
+
+    let composer: EffectComposer | null = null;
+    let ssaoPass: SSAOPass | null = null;
+    let bloomPass: UnrealBloomPass | null = null;
+    let outputPass: OutputPass | null = null;
+    if (!isSoftwareGl) {
+      const initW = container.clientWidth || window.innerWidth;
+      const initH = container.clientHeight || window.innerHeight;
+      composer = new EffectComposer(renderer);
+      const renderPass = new RenderPass(scene, camera);
+      composer.addPass(renderPass);
+
+      ssaoPass = new SSAOPass(scene, camera, initW, initH);
+      ssaoPass.kernelRadius = 10;
+      ssaoPass.minDistance = 0.004;
+      ssaoPass.maxDistance = 0.14;
+      composer.addPass(ssaoPass);
+
+      bloomPass = new UnrealBloomPass(
+        new THREE.Vector2(Math.max(1, Math.floor(initW * 0.5)), Math.max(1, Math.floor(initH * 0.5))),
+        0.38,
+        0.34,
+        0.88,
+      );
+      composer.addPass(bloomPass);
+
+      outputPass = new OutputPass();
+      composer.addPass(outputPass);
+    }
+
+    const createVolumetricConeMaterial = (colorHex: number, baseOpacity: number) =>
+      new THREE.ShaderMaterial({
+        uniforms: {
+          uColor: { value: new THREE.Color(colorHex) },
+          uOpacity: { value: baseOpacity },
+          uTime: { value: 0 },
+        },
+        vertexShader: `
+          varying vec2 vUv;
+          varying vec3 vNormalView;
+          varying vec3 vViewDir;
+          void main() {
+            vUv = uv;
+            vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
+            vNormalView = normalize(normalMatrix * normal);
+            vViewDir = normalize(-mvPosition.xyz);
+            gl_Position = projectionMatrix * mvPosition;
+          }
+        `,
+        fragmentShader: `
+          uniform vec3 uColor;
+          uniform float uOpacity;
+          uniform float uTime;
+          varying vec2 vUv;
+          varying vec3 vNormalView;
+          varying vec3 vViewDir;
+          void main() {
+            float fresnel = pow(abs(dot(vNormalView, vViewDir)), 1.65);
+            float verticalFade = smoothstep(0.0, 0.22, vUv.y) * smoothstep(1.0, 0.12, vUv.y);
+            float shimmer = 0.88 + 0.12 * sin(vUv.y * 14.0 - uTime * 1.4 + vUv.x * 6.28318);
+            float alpha = fresnel * verticalFade * shimmer * uOpacity;
+            gl_FragColor = vec4(uColor, alpha);
+          }
+        `,
+        transparent: true,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+        blending: THREE.AdditiveBlending,
+      });
+
+    const showcaseVolumetricMats: THREE.ShaderMaterial[] = [];
+    let showcaseVolumetricGroup: THREE.Group | null = null;
+    let trackVolumetricGroup: THREE.Group | null = null;
+    let trackVolumetricMats: THREE.ShaderMaterial[] = [];
+    let volumetricTime = 0;
 
     const hemiLight = new THREE.HemisphereLight(0xa5c8e8, 0x3b332b, 0.78);
     scene.add(hemiLight);
@@ -492,6 +574,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     let trainingLastSectorIdx: number | null = null;
     let trainingLastSectorDeltaSec: number | null = null;
     let currentGraphicsQuality = progress.settings.graphicsQuality;
+    let currentGraphicsKey = '';
+    let currentVolumetricEnabled = progress.settings.volumetricLightEnabled !== false;
 
     let minimapPts: Array<{ x: number; z: number }> = [];
     let minimapObstacles: Array<{ x: number; z: number }> = [];
@@ -587,23 +671,63 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     window.addEventListener('blur', clearInputs);
     document.addEventListener('visibilitychange', onVisibility);
 
-    const applyGraphicsQuality = (quality: PlayerProgress['settings']['graphicsQuality']) => {
+    const applyGraphicsSettings = (settings: PlayerProgress['settings']) => {
+      const quality = settings.graphicsQuality;
+      const ibl = settings.iblEnabled !== false;
+      const toneMapping = settings.toneMappingEnabled !== false;
+      const softShadows = settings.softShadowsEnabled !== false;
+      const ao = settings.ambientOcclusionEnabled !== false;
+      const bloom = settings.bloomEnabled !== false;
+      const volumetric = settings.volumetricLightEnabled !== false;
+
+      const nextKey = `${quality}|${ibl ? 1 : 0}|${toneMapping ? 1 : 0}|${softShadows ? 1 : 0}|${ao ? 1 : 0}|${bloom ? 1 : 0}|${volumetric ? 1 : 0}`;
+      if (nextKey === currentGraphicsKey) return;
+      currentGraphicsKey = nextKey;
       currentGraphicsQuality = quality;
+      currentVolumetricEnabled = volumetric;
+
       if (isSoftwareGl || quality === 'low') {
         renderer.setPixelRatio(1);
-        renderer.shadowMap.enabled = false;
-        keyLight.castShadow = false;
       } else if (quality === 'medium') {
         renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.35));
-        renderer.shadowMap.enabled = true;
-        keyLight.castShadow = true;
       } else {
         renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-        renderer.shadowMap.enabled = true;
-        keyLight.castShadow = true;
       }
+
+      // 1. Image-Based Lighting (IBL)
+      scene.environment = ibl ? studioEnvTexture : null;
+      scene.environmentIntensity = ibl ? 1.05 : 0.0;
+
+      // 2. Tone Mapping (ACES Filmic vs Linear)
+      renderer.toneMapping = toneMapping ? THREE.ACESFilmicToneMapping : THREE.NoToneMapping;
+      renderer.toneMappingExposure = toneMapping ? 1.12 : 1.0;
+
+      // 3. Soft Shadows (PCFSoftShadowMap)
+      const shadowsOn = !isSoftwareGl && softShadows && quality !== 'low';
+      renderer.shadowMap.enabled = shadowsOn;
+      renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+      keyLight.castShadow = shadowsOn;
+      keyLight.shadow.radius = quality === 'high' ? 4 : 2.5;
+      const wantShadowSize = quality === 'high' ? 2048 : 1024;
+      if (keyLight.shadow.mapSize.x !== wantShadowSize) {
+        keyLight.shadow.mapSize.set(wantShadowSize, wantShadowSize);
+        keyLight.shadow.map?.dispose();
+        keyLight.shadow.map = null;
+      }
+
+      // 4. Ambient Occlusion (SSAO) & 5. Bloom (UnrealBloomPass)
+      if (ssaoPass) {
+        ssaoPass.enabled = !isSoftwareGl && ao;
+      }
+      if (bloomPass) {
+        bloomPass.enabled = !isSoftwareGl && bloom;
+      }
+
+      // 6. Volumetric Light Shafts
+      if (showcaseVolumetricGroup) showcaseVolumetricGroup.visible = volumetric;
+      if (trackVolumetricGroup) trackVolumetricGroup.visible = volumetric;
     };
-    applyGraphicsQuality(progressRef.current.settings.graphicsQuality);
+    applyGraphicsSettings(progressRef.current.settings);
 
     const createTwilightSkyTexture = () => {
       const c = document.createElement('canvas');
@@ -850,34 +974,38 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           showcaseGroup.add(arch);
         }
 
-        // 5. Two sweeping volumetric spotlight cones behind the arena
+        // 5. Fresnel-softened volumetric spotlight cones (arena + overhead car key shafts)
+        showcaseVolumetricGroup = new THREE.Group();
         const beamGroupL = new THREE.Group();
         beamGroupL.position.set(-14, 0, -24);
         const beamGroupR = new THREE.Group();
         beamGroupR.position.set(14, 0, -24);
-        const beamGeo = new THREE.ConeGeometry(5.5, 42, 20, 1, true);
+        const beamGeo = new THREE.ConeGeometry(5.6, 42, 24, 1, true);
         beamGeo.translate(0, 21, 0);
-        const beamMatAmber = new THREE.MeshBasicMaterial({
-          color: 0xf59e0b,
-          transparent: true,
-          opacity: 0.065,
-          side: THREE.DoubleSide,
-          depthWrite: false,
-          blending: THREE.AdditiveBlending,
-        });
-        const beamMatCyan = new THREE.MeshBasicMaterial({
-          color: 0x38bdf8,
-          transparent: true,
-          opacity: 0.065,
-          side: THREE.DoubleSide,
-          depthWrite: false,
-          blending: THREE.AdditiveBlending,
-        });
+        const beamMatCyan = createVolumetricConeMaterial(0x38bdf8, 0.14);
+        const beamMatAmber = createVolumetricConeMaterial(0xf59e0b, 0.14);
+        showcaseVolumetricMats.push(beamMatCyan, beamMatAmber);
         beamGroupL.add(new THREE.Mesh(beamGeo, beamMatCyan));
         beamGroupR.add(new THREE.Mesh(beamGeo, beamMatAmber));
         beamGroupL.rotation.z = -0.32;
         beamGroupR.rotation.z = 0.28;
-        showcaseGroup.add(beamGroupL, beamGroupR);
+        showcaseVolumetricGroup.add(beamGroupL, beamGroupR);
+
+        // Two subtle overhead studio shafts illuminating the turntable car
+        const heroBeamGeo = new THREE.ConeGeometry(4.4, 9.5, 24, 1, true);
+        heroBeamGeo.translate(0, -4.75, 0);
+        const heroMatWarm = createVolumetricConeMaterial(0xffedd5, 0.085);
+        const heroMatCool = createVolumetricConeMaterial(0x7dd3fc, 0.075);
+        showcaseVolumetricMats.push(heroMatWarm, heroMatCool);
+        const heroShaftL = new THREE.Mesh(heroBeamGeo, heroMatWarm);
+        heroShaftL.position.set(-2.6, 8.2, -1.6);
+        heroShaftL.rotation.set(0.18, 0, -0.28);
+        const heroShaftR = new THREE.Mesh(heroBeamGeo, heroMatCool);
+        heroShaftR.position.set(2.8, 8.2, 1.8);
+        heroShaftR.rotation.set(-0.18, 0, 0.28);
+        showcaseVolumetricGroup.add(heroShaftL, heroShaftR);
+        showcaseVolumetricGroup.visible = currentVolumetricEnabled;
+        showcaseGroup.add(showcaseVolumetricGroup);
 
         // 6. Rich illuminated city skyline semicircle with aviation beacons
         const winTex = createSkyscraperWindowsTexture();
@@ -944,11 +1072,25 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         const moteGeo = new THREE.BufferGeometry();
         moteGeo.setAttribute('position', new THREE.BufferAttribute(motePositions, 3));
         moteGeo.setAttribute('color', new THREE.BufferAttribute(moteColors, 3));
+        const moteCanvas = document.createElement('canvas');
+        moteCanvas.width = 64;
+        moteCanvas.height = 64;
+        const mCtx = moteCanvas.getContext('2d')!;
+        const mGrad = mCtx.createRadialGradient(32, 32, 0, 32, 32, 32);
+        mGrad.addColorStop(0.0, 'rgba(255,255,255,1.0)');
+        mGrad.addColorStop(0.32, 'rgba(255,255,255,0.65)');
+        mGrad.addColorStop(1.0, 'rgba(255,255,255,0.0)');
+        mCtx.fillStyle = mGrad;
+        mCtx.fillRect(0, 0, 64, 64);
+        const moteTex = new THREE.CanvasTexture(moteCanvas);
+        showcaseTexturesToDispose.push(moteTex);
+
         const moteMat = new THREE.PointsMaterial({
-          size: 0.16,
+          size: 0.24,
+          map: moteTex,
           vertexColors: true,
           transparent: true,
-          opacity: 0.75,
+          opacity: 0.62,
           depthWrite: false,
           blending: THREE.AdditiveBlending,
         });
@@ -1022,15 +1164,20 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       scene.background = new THREE.Color('#0c1222');
       scene.fog = new THREE.FogExp2('#161b30', 0.0085);
       keyLight.color.setHex(0xfff4e0);
-      keyLight.intensity = 2.85;
+      keyLight.intensity = 2.05;
       rimLight.color.setHex(0x38bdf8);
-      rimLight.intensity = 1.9;
+      rimLight.intensity = 1.45;
       hemiLight.color.setHex(0xc7d2fe);
       hemiLight.groundColor.setHex(0x333c4d);
-      hemiLight.intensity = 1.28;
+      hemiLight.intensity = 0.88;
     };
 
     const disposeWorldGroup = () => {
+      for (const m of trackVolumetricMats) {
+        m.dispose();
+      }
+      trackVolumetricMats = [];
+      trackVolumetricGroup = null;
       if (worldGroup) {
         scene.remove(worldGroup);
         worldGroup.traverse((obj) => {
@@ -1148,6 +1295,38 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         racingLineMesh = null;
       }
       racingLineColorAccum = 0;
+      // Atmospheric volumetric light shafts tinted to track mood (toggled by settings.volumetricLightEnabled)
+      trackVolumetricGroup = new THREE.Group();
+      const shaftColor =
+        track.theme === 'katowice_night'
+          ? 0x60a5fa
+          : track.isElevatedZelbet
+            ? 0xfbbf24
+            : track.theme === 'tatry_alpine' || track.theme === 'coastal_hel'
+              ? 0xe0f2fe
+              : track.theme === 'parking_bestia' || track.theme === 'parking_galeria' || track.theme === 'drift_academy'
+                ? 0x93c5fd
+                : 0xffe6b0;
+      const shaftOpacity = track.theme === 'katowice_night' ? 0.08 : 0.062;
+      const shaftGeo = new THREE.ConeGeometry(24, 155, 18, 1, true);
+      shaftGeo.translate(0, -77.5, 0);
+      const shaftCount = 6;
+      const stride = Math.max(1, Math.floor(spline.samples.length / shaftCount));
+      for (let i = 0; i < shaftCount; i++) {
+        const s = spline.samples[(i * stride) % spline.samples.length];
+        const sMat = createVolumetricConeMaterial(
+          track.theme === 'katowice_night' && i % 2 === 1 ? 0xf59e0b : shaftColor,
+          shaftOpacity,
+        );
+        trackVolumetricMats.push(sMat);
+        const shaft = new THREE.Mesh(shaftGeo, sMat);
+        shaft.position.set(s.x + (i % 2 === 0 ? 22 : -22), s.y + 118, s.z);
+        shaft.rotation.set(0.18, 0, -0.34);
+        trackVolumetricGroup.add(shaft);
+      }
+      trackVolumetricGroup.visible = currentVolumetricEnabled;
+      worldGroup.add(trackVolumetricGroup);
+
       scene.add(worldGroup);
 
       const preset = getAutoPresetForEvent(track.eventType);
@@ -1392,7 +1571,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       lastDrillState = null;
       clearInputs();
 
-      audio.init(stats.soundProfile, prog.muted, stats.isElectric, prog.settings);
+      audio.init(stats.soundProfile, prog.muted, stats.isElectric, prog.settings, stats.hasTurbo);
     };
 
     const handleResize = () => {
@@ -1401,6 +1580,15 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
       renderer.setSize(w, h);
+      if (composer) {
+        composer.setSize(w, h);
+      }
+      if (ssaoPass) {
+        ssaoPass.setSize(w, h);
+      }
+      if (bloomPass) {
+        bloomPass.resolution.set(Math.max(1, Math.floor(w * 0.5)), Math.max(1, Math.floor(h * 0.5)));
+      }
     };
     const resizeObs = new ResizeObserver(handleResize);
     resizeObs.observe(container);
@@ -1594,8 +1782,15 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
 
       const progNow = progressRef.current;
       audio.setVolumes(progNow.muted, progNow.settings);
-      if (progNow.settings.graphicsQuality !== currentGraphicsQuality) {
-        applyGraphicsQuality(progNow.settings.graphicsQuality);
+      applyGraphicsSettings(progNow.settings);
+      volumetricTime += dt;
+      if (currentVolumetricEnabled) {
+        for (let i = 0; i < showcaseVolumetricMats.length; i++) {
+          showcaseVolumetricMats[i].uniforms.uTime.value = volumetricTime;
+        }
+        for (let i = 0; i < trackVolumetricMats.length; i++) {
+          trackVolumetricMats[i].uniforms.uTime.value = volumetricTime;
+        }
       }
 
       // Poll Xbox / PlayStation Gamepad every frame for hot-plug detection & menu/drive inputs
@@ -1739,7 +1934,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         }
 
         // Dynamic showroom fill light follows camera gently so every car angle is brightly lit
-        showroomFillLight.intensity = viewKey === 'garage' ? 18.0 : 12.5;
+        showroomFillLight.intensity = viewKey === 'garage' ? 6.0 : 4.2;
         showroomFillLight.position.set(camX * 0.75, camY + 1.5, camZ * 0.75);
 
         if (showcaseGroup) {
@@ -2256,7 +2451,15 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
 
           const slipRad = Math.atan2(latSpeed, Math.abs(fwdSpeed) + 0.1);
           const slipDeg = (slipRad * 180) / Math.PI;
-          audio.updateContinuous(playerSim.rpm, stats.redlineRpm, inputs.throttle, slipDeg, speedKmh, false);
+          audio.updateContinuous(
+            playerSim.rpm,
+            stats.redlineRpm,
+            inputs.throttle,
+            slipDeg,
+            speedKmh,
+            false,
+            playerSim.turboBoostBar,
+          );
 
           if ((playerSim.finished || playerSim.eliminated) && !runReported) {
             finalizeAndReportRun(playerSim);
@@ -2525,7 +2728,11 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         }
       }
 
-      renderer.render(scene, camera);
+      if (composer && !isSoftwareGl && (ssaoPass?.enabled || bloomPass?.enabled)) {
+        composer.render();
+      } else {
+        renderer.render(scene, camera);
+      }
 
       if (isSoftwareGl) {
         afterDraw(tick);
@@ -2553,9 +2760,20 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       renderer.domElement.removeEventListener('webglcontextlost', onContextLost);
       renderer.domElement.removeEventListener('webglcontextrestored', onContextRestored);
       audio.dispose();
+      for (const m of showcaseVolumetricMats) {
+        m.dispose();
+      }
+      for (const m of trackVolumetricMats) {
+        m.dispose();
+      }
       for (const tex of showcaseTexturesToDispose) {
         tex.dispose();
       }
+      studioEnvTexture.dispose();
+      ssaoPass?.dispose();
+      bloomPass?.dispose();
+      outputPass?.dispose();
+      composer?.dispose();
       textures.dispose();
       renderer.dispose();
       if (renderer.domElement.parentNode === container) {

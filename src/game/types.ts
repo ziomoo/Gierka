@@ -99,6 +99,12 @@ export interface GameSettings {
   forceTouchControlsOnHybrid: boolean;
   collisionsEnabled: boolean;
   dynamicRacingLine: boolean;
+  iblEnabled: boolean;
+  toneMappingEnabled: boolean;
+  softShadowsEnabled: boolean;
+  ambientOcclusionEnabled: boolean;
+  bloomEnabled: boolean;
+  volumetricLightEnabled: boolean;
   keyBindings: Record<RebindAction, string>;
 }
 

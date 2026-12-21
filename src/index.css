@@ -315,3 +315,15 @@
   transform: translateX(0);
   opacity: 1;
 }
+
+.zelbet-drawer-right {
+  transition:
+    transform 340ms cubic-bezier(0.16, 1, 0.3, 1),
+    opacity 260ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.zelbet-drawer-right-closed {
+  transform: translateX(calc(100% + 28px));
+  opacity: 0;
+  pointer-events: none;
+}

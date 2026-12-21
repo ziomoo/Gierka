@@ -46,7 +46,13 @@ import {
   MAX_CAR_RATING,
 } from './rating';
 import { exportEncryptedSaveCode, importEncryptedSaveCode } from './saveTransfer';
-import { DEFAULT_GAME_SETTINGS, DEFAULT_KEY_BINDINGS, detectKeyConflicts } from './settings';
+import {
+  DEFAULT_GAME_SETTINGS,
+  DEFAULT_KEY_BINDINGS,
+  detectKeyConflicts,
+  getGraphicsPresetPatch,
+  normalizeSettings,
+} from './settings';
 import {
   applyRewardsToProgress,
   computeBossDuelReward,
@@ -2050,3 +2056,54 @@ test('Race lap options (1, 3, 5, 10) scale rewards progressively favoring longer
   assert.equal(getLapRewardMultiplier(5).cashMult, 1.95);
   assert.equal(getLapRewardMultiplier(10).cashMult, 4.8);
 });
+
+test('Graphics effect toggles default on, normalize safely, and map to quality presets', () => {
+  assert.equal(DEFAULT_GAME_SETTINGS.iblEnabled, true);
+  assert.equal(DEFAULT_GAME_SETTINGS.toneMappingEnabled, true);
+  assert.equal(DEFAULT_GAME_SETTINGS.softShadowsEnabled, true);
+  assert.equal(DEFAULT_GAME_SETTINGS.ambientOcclusionEnabled, true);
+  assert.equal(DEFAULT_GAME_SETTINGS.bloomEnabled, true);
+  assert.equal(DEFAULT_GAME_SETTINGS.volumetricLightEnabled, true);
+
+  const normalizedMissing = normalizeSettings(undefined);
+  assert.equal(normalizedMissing.iblEnabled, true);
+  assert.equal(normalizedMissing.ambientOcclusionEnabled, true);
+  assert.equal(normalizedMissing.bloomEnabled, true);
+  assert.equal(normalizedMissing.volumetricLightEnabled, true);
+
+  const normalizedCustom = normalizeSettings({
+    iblEnabled: false,
+    toneMappingEnabled: false,
+    softShadowsEnabled: true,
+    ambientOcclusionEnabled: false,
+    bloomEnabled: true,
+    volumetricLightEnabled: false,
+  });
+  assert.equal(normalizedCustom.iblEnabled, false);
+  assert.equal(normalizedCustom.toneMappingEnabled, false);
+  assert.equal(normalizedCustom.softShadowsEnabled, true);
+  assert.equal(normalizedCustom.ambientOcclusionEnabled, false);
+  assert.equal(normalizedCustom.bloomEnabled, true);
+  assert.equal(normalizedCustom.volumetricLightEnabled, false);
+
+  const low = getGraphicsPresetPatch('low');
+  assert.equal(low.softShadowsEnabled, false);
+  assert.equal(low.ambientOcclusionEnabled, false);
+  assert.equal(low.bloomEnabled, false);
+  assert.equal(low.volumetricLightEnabled, false);
+
+  const medium = getGraphicsPresetPatch('medium');
+  assert.equal(medium.softShadowsEnabled, true);
+  assert.equal(medium.ambientOcclusionEnabled, false);
+  assert.equal(medium.bloomEnabled, true);
+  assert.equal(medium.volumetricLightEnabled, true);
+
+  const high = getGraphicsPresetPatch('high');
+  assert.equal(high.iblEnabled, true);
+  assert.equal(high.toneMappingEnabled, true);
+  assert.equal(high.softShadowsEnabled, true);
+  assert.equal(high.ambientOcclusionEnabled, true);
+  assert.equal(high.bloomEnabled, true);
+  assert.equal(high.volumetricLightEnabled, true);
+});
+

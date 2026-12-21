@@ -59,8 +59,48 @@ export const DEFAULT_GAME_SETTINGS: GameSettings = {
   forceTouchControlsOnHybrid: false,
   collisionsEnabled: true,
   dynamicRacingLine: true,
+  iblEnabled: true,
+  toneMappingEnabled: true,
+  softShadowsEnabled: true,
+  ambientOcclusionEnabled: true,
+  bloomEnabled: true,
+  volumetricLightEnabled: true,
   keyBindings: { ...DEFAULT_KEY_BINDINGS },
 };
+
+export function getGraphicsPresetPatch(quality: GameSettings['graphicsQuality']): Partial<GameSettings> {
+  if (quality === 'low') {
+    return {
+      graphicsQuality: 'low',
+      iblEnabled: true,
+      toneMappingEnabled: true,
+      softShadowsEnabled: false,
+      ambientOcclusionEnabled: false,
+      bloomEnabled: false,
+      volumetricLightEnabled: false,
+    };
+  }
+  if (quality === 'medium') {
+    return {
+      graphicsQuality: 'medium',
+      iblEnabled: true,
+      toneMappingEnabled: true,
+      softShadowsEnabled: true,
+      ambientOcclusionEnabled: false,
+      bloomEnabled: true,
+      volumetricLightEnabled: true,
+    };
+  }
+  return {
+    graphicsQuality: 'high',
+    iblEnabled: true,
+    toneMappingEnabled: true,
+    softShadowsEnabled: true,
+    ambientOcclusionEnabled: true,
+    bloomEnabled: true,
+    volumetricLightEnabled: true,
+  };
+}
 
 export function normalizeSettings(input?: Partial<GameSettings> | null): GameSettings {
   const s = input ?? {};
@@ -113,6 +153,30 @@ export function normalizeSettings(input?: Partial<GameSettings> | null): GameSet
       typeof s.dynamicRacingLine === 'boolean'
         ? s.dynamicRacingLine
         : DEFAULT_GAME_SETTINGS.dynamicRacingLine,
+    iblEnabled:
+      typeof s.iblEnabled === 'boolean'
+        ? s.iblEnabled
+        : DEFAULT_GAME_SETTINGS.iblEnabled,
+    toneMappingEnabled:
+      typeof s.toneMappingEnabled === 'boolean'
+        ? s.toneMappingEnabled
+        : DEFAULT_GAME_SETTINGS.toneMappingEnabled,
+    softShadowsEnabled:
+      typeof s.softShadowsEnabled === 'boolean'
+        ? s.softShadowsEnabled
+        : DEFAULT_GAME_SETTINGS.softShadowsEnabled,
+    ambientOcclusionEnabled:
+      typeof s.ambientOcclusionEnabled === 'boolean'
+        ? s.ambientOcclusionEnabled
+        : DEFAULT_GAME_SETTINGS.ambientOcclusionEnabled,
+    bloomEnabled:
+      typeof s.bloomEnabled === 'boolean'
+        ? s.bloomEnabled
+        : DEFAULT_GAME_SETTINGS.bloomEnabled,
+    volumetricLightEnabled:
+      typeof s.volumetricLightEnabled === 'boolean'
+        ? s.volumetricLightEnabled
+        : DEFAULT_GAME_SETTINGS.volumetricLightEnabled,
     keyBindings: mergedBindings,
   };
 }

@@ -23,6 +23,7 @@ import {
   DEFAULT_KEY_BINDINGS,
   detectKeyConflicts,
   formatKeyCode,
+  getGraphicsPresetPatch,
   REBIND_ACTION_LABELS,
   REBIND_ACTION_ORDER,
 } from '../game/settings';
@@ -252,7 +253,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     <button
                       key={q.id}
                       type="button"
-                      onClick={() => onUpdateSettings({ graphicsQuality: q.id })}
+                      onClick={() => onUpdateSettings(getGraphicsPresetPatch(q.id))}
                       className={`py-1.5 px-2 rounded-lg text-xs font-display font-bold cursor-pointer ${
                         settings.graphicsQuality === q.id
                           ? 'bg-[#38bdf8] text-[#0b0e14]'
@@ -266,6 +267,83 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </div>
             </section>
           </div>
+
+          {/* 1a. Advanced Lighting & Post-Processing Effects */}
+          <section className="bg-[#141821] border border-white/10 rounded-xl p-4 space-y-3" data-testid="settings-gfx-effects-section">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-xs font-display font-bold uppercase tracking-wider text-[#38bdf8]">
+                <Monitor className="w-4 h-4" /> Efekty Graficzne i Światło
+              </div>
+              <span className="text-[10.5px] text-[#94a3b8]">Włączaj i wyłączaj każdy efekt osobno</span>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+              {(
+                [
+                  {
+                    key: 'iblEnabled' as const,
+                    testId: 'settings-ibl-toggle',
+                    label: 'Image-Based Lighting (IBL)',
+                    desc: 'Odbicia środowiska na lakierze i chromie.',
+                  },
+                  {
+                    key: 'toneMappingEnabled' as const,
+                    testId: 'settings-tonemapping-toggle',
+                    label: 'Tone Mapping (ACES)',
+                    desc: 'Filmowy zakres tonalny i naturalny kontrast.',
+                  },
+                  {
+                    key: 'softShadowsEnabled' as const,
+                    testId: 'settings-shadows-toggle',
+                    label: 'Soft Shadows (Miękkie cienie)',
+                    desc: 'Wygładzone cienie PCF Soft pod autami i torami.',
+                  },
+                  {
+                    key: 'ambientOcclusionEnabled' as const,
+                    testId: 'settings-ao-toggle',
+                    label: 'Ambient Occlusion (SSAO)',
+                    desc: 'Głębsze cieniowanie w zakamarkach i przy ziemi.',
+                  },
+                  {
+                    key: 'bloomEnabled' as const,
+                    testId: 'settings-bloom-toggle',
+                    label: 'Bloom (Poświata)',
+                    desc: 'Poświata reflektorów, lamp stopu, neonów i nitro.',
+                  },
+                  {
+                    key: 'volumetricLightEnabled' as const,
+                    testId: 'settings-volumetric-toggle',
+                    label: 'Volumetric Light (Snopy)',
+                    desc: 'Smugi światła w salonie i nad trasami wyścigowymi.',
+                  },
+                ]
+              ).map((fx) => {
+                const enabled = settings[fx.key] ?? true;
+                return (
+                  <div
+                    key={fx.key}
+                    className="flex items-center justify-between gap-2.5 bg-[#10141c] border border-white/8 rounded-lg px-3 py-2"
+                  >
+                    <div className="min-w-0">
+                      <div className="text-[11.5px] font-bold text-white truncate">{fx.label}</div>
+                      <div className="text-[10px] text-[#94a3b8] leading-snug">{fx.desc}</div>
+                    </div>
+                    <button
+                      type="button"
+                      data-testid={fx.testId}
+                      onClick={() => onUpdateSettings({ [fx.key]: !enabled })}
+                      className={`px-2.5 py-1 rounded-md text-[10px] font-display font-bold uppercase cursor-pointer shrink-0 border transition-colors ${
+                        enabled
+                          ? 'bg-[#0f2436] border-[#38bdf8]/65 text-[#7dd3fc]'
+                          : 'bg-[#232733] border-white/15 text-[#94a3b8]'
+                      }`}
+                    >
+                      {enabled ? 'WŁ.' : 'WYŁ.'}
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
 
           {/* 1b. Gameplay: Collisions & Dynamic Racing Line */}
           <section className="bg-[#141821] border border-white/10 rounded-xl p-4 space-y-3">
