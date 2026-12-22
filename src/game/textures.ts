@@ -15,6 +15,7 @@ export interface ProceduralTexturePack {
   terrainSandMap: THREE.CanvasTexture;
   terrainUrbanMap: THREE.CanvasTexture;
   waterMap: THREE.CanvasTexture;
+  waterBumpMap: THREE.CanvasTexture;
   brakeBoardMap: THREE.CanvasTexture;
   chevronSignMap: THREE.CanvasTexture;
   highwaySignMap: THREE.CanvasTexture;
@@ -354,46 +355,77 @@ export function createProceduralTextures(renderer: THREE.WebGLRenderer): Procedu
   lpctx.fillStyle = lgrad;
   lpctx.fillRect(0, 0, 128, 128);
 
-  // 7. Rich Layered Grass / Alpine Meadow Texture
+  // 7. Rich Layered Grass / Soil / Clover / Wildflower Meadow Texture (512x512)
   const randG = mulberry32(505);
   const grassCanvas = document.createElement('canvas');
-  grassCanvas.width = 256;
-  grassCanvas.height = 256;
+  grassCanvas.width = 512;
+  grassCanvas.height = 512;
   const gctx = grassCanvas.getContext('2d')!;
-  gctx.fillStyle = '#365a31';
-  gctx.fillRect(0, 0, 256, 256);
-  // Broad tonal patches (clover / sunlit blades / moss)
-  for (let i = 0; i < 120; i++) {
-    gctx.fillStyle = randG() > 0.5 ? 'rgba(72, 114, 56, 0.28)' : 'rgba(34, 60, 32, 0.3)';
+  gctx.fillStyle = '#365a2f';
+  gctx.fillRect(0, 0, 512, 512);
+  // Broad tonal soil, moss, clover & sunlit meadow patches
+  for (let i = 0; i < 240; i++) {
+    const r = randG();
+    gctx.fillStyle =
+      r > 0.62
+        ? 'rgba(84, 126, 58, 0.28)'
+        : r > 0.28
+          ? 'rgba(30, 58, 28, 0.30)'
+          : 'rgba(92, 74, 48, 0.22)'; // earthy soil patch
     gctx.beginPath();
-    gctx.arc(randG() * 256, randG() * 256, 10 + randG() * 22, 0, Math.PI * 2);
+    gctx.ellipse(
+      randG() * 512,
+      randG() * 512,
+      14 + randG() * 34,
+      10 + randG() * 24,
+      randG() * Math.PI,
+      0,
+      Math.PI * 2,
+    );
     gctx.fill();
   }
-  for (let i = 0; i < 5800; i++) {
-    const x = randG() * 256;
-    const y = randG() * 256;
-    gctx.fillStyle = randG() > 0.5 ? '#487641' : '#284624';
-    gctx.fillRect(x, y, 3, 4);
-  }
-  // Wildflower specks & dry meadow grass tufts
-  for (let i = 0; i < 260; i++) {
+  // Fine directional grass blades (thousands of crisp tilted strokes)
+  for (let i = 0; i < 16000; i++) {
+    const x = randG() * 512;
+    const y = randG() * 512;
+    const h = 3 + randG() * 5;
     const r = randG();
-    gctx.fillStyle = r > 0.85 ? '#d9cf9b' : r > 0.45 ? '#6e8148' : '#564d36';
-    gctx.fillRect(randG() * 256, randG() * 256, r > 0.85 ? 2 : 5, 2);
+    gctx.fillStyle = r > 0.68 ? '#558742' : r > 0.32 ? '#3d6b34' : '#254422';
+    gctx.fillRect(x, y, 2, h);
+  }
+  // Tiny pebbles, dry golden thatch, clover & meadow wildflowers
+  for (let i = 0; i < 900; i++) {
+    const r = randG();
+    gctx.fillStyle =
+      r > 0.90
+        ? '#e7dfc0' // white/cream wildflower
+        : r > 0.80
+          ? '#d6b44c' // golden dandelion / dry blade
+          : r > 0.45
+            ? '#748a46' // sunlit thatch
+            : '#5c523b'; // earthy pebble / soil grain
+    gctx.fillRect(randG() * 512, randG() * 512, r > 0.80 ? 3 : 4, r > 0.80 ? 3 : 2);
   }
 
-  // Grass Linear Bump Map
+  // Grass Linear Bump Map (256x256 with directional tuft ridges)
   const randGB = mulberry32(506);
   const grassBumpCanvas = document.createElement('canvas');
-  grassBumpCanvas.width = 128;
-  grassBumpCanvas.height = 128;
+  grassBumpCanvas.width = 256;
+  grassBumpCanvas.height = 256;
   const gbctx = grassBumpCanvas.getContext('2d')!;
   gbctx.fillStyle = '#808080';
-  gbctx.fillRect(0, 0, 128, 128);
-  for (let i = 0; i < 3600; i++) {
-    const v = 85 + Math.floor(randGB() * 90);
+  gbctx.fillRect(0, 0, 256, 256);
+  for (let i = 0; i < 110; i++) {
+    const v = 96 + Math.floor(randGB() * 64);
+    gbctx.fillStyle = `rgba(${v},${v},${v},0.35)`;
+    gbctx.beginPath();
+    gbctx.arc(randGB() * 256, randGB() * 256, 8 + randGB() * 14, 0, Math.PI * 2);
+    gbctx.fill();
+  }
+  for (let i = 0; i < 9200; i++) {
+    const v = 72 + Math.floor(randGB() * 116);
     gbctx.fillStyle = `rgb(${v},${v},${v})`;
-    gbctx.fillRect(randGB() * 128, randGB() * 128, 2, 2);
+    gbctx.fillRect(randGB() * 256, randGB() * 256, 2, 4);
   }
 
   // 8. Wind-Rippled Baltic Sand Texture
@@ -438,23 +470,79 @@ export function createProceduralTextures(renderer: THREE.WebGLRenderer): Procedu
     uctx.fillRect(randU() * 256, randU() * 256, 3, 3);
   }
 
-  // 10. Layered Baltic Sea Water Texture with Caustic Shimmer
+  // 10. Layered Deep/Shallow Water Texture with Caustic Web & Crisp Wave Crests (512x512)
   const randWt = mulberry32(808);
   const waterCanvas = document.createElement('canvas');
-  waterCanvas.width = 256;
-  waterCanvas.height = 256;
+  waterCanvas.width = 512;
+  waterCanvas.height = 512;
   const wtctx = waterCanvas.getContext('2d')!;
-  wtctx.fillStyle = '#0c5675';
-  wtctx.fillRect(0, 0, 256, 256);
-  for (let i = 0; i < 160; i++) {
-    wtctx.fillStyle = randWt() > 0.45 ? 'rgba(18, 126, 160, 0.25)' : 'rgba(6, 62, 88, 0.25)';
+  wtctx.fillStyle = '#0a5272';
+  wtctx.fillRect(0, 0, 512, 512);
+  for (let i = 0; i < 280; i++) {
+    const r = randWt();
+    wtctx.fillStyle =
+      r > 0.56
+        ? 'rgba(20, 138, 178, 0.24)'
+        : r > 0.24
+          ? 'rgba(5, 52, 78, 0.26)'
+          : 'rgba(56, 189, 212, 0.14)';
     wtctx.beginPath();
-    wtctx.ellipse(randWt() * 256, randWt() * 256, 24 + randWt() * 26, 6 + randWt() * 8, 0, 0, Math.PI * 2);
+    wtctx.ellipse(
+      randWt() * 512,
+      randWt() * 512,
+      26 + randWt() * 44,
+      7 + randWt() * 12,
+      (randWt() - 0.5) * 0.25,
+      0,
+      Math.PI * 2,
+    );
     wtctx.fill();
   }
-  for (let i = 0; i < 950; i++) {
-    wtctx.fillStyle = randWt() > 0.35 ? 'rgba(34, 146, 180, 0.55)' : 'rgba(130, 214, 240, 0.52)';
-    wtctx.fillRect(randWt() * 256, randWt() * 256, 12 + randWt() * 14, 2);
+  // Caustic ripple arcs
+  wtctx.lineWidth = 2;
+  for (let i = 0; i < 340; i++) {
+    const cx = randWt() * 512;
+    const cy = randWt() * 512;
+    const rx = 10 + randWt() * 26;
+    wtctx.strokeStyle = randWt() > 0.45 ? 'rgba(125, 218, 246, 0.24)' : 'rgba(224, 247, 255, 0.18)';
+    wtctx.beginPath();
+    wtctx.ellipse(cx, cy, rx, rx * 0.34, 0, 0, Math.PI * 2);
+    wtctx.stroke();
+  }
+  // Fine glistening wave crests & whitecaps
+  for (let i = 0; i < 1800; i++) {
+    const r = randWt();
+    wtctx.fillStyle =
+      r > 0.88
+        ? 'rgba(240, 250, 255, 0.52)'
+        : r > 0.45
+          ? 'rgba(92, 198, 232, 0.42)'
+          : 'rgba(20, 128, 164, 0.45)';
+    wtctx.fillRect(randWt() * 512, randWt() * 512, 12 + randWt() * 22, r > 0.88 ? 2.5 : 2);
+  }
+
+  // 10b. Water Wave Ripple Bump Map (linear 256x256 for animated specular reflections!)
+  const randWB = mulberry32(809);
+  const waterBumpCanvas = document.createElement('canvas');
+  waterBumpCanvas.width = 256;
+  waterBumpCanvas.height = 256;
+  const wbctx = waterBumpCanvas.getContext('2d')!;
+  wbctx.fillStyle = '#808080';
+  wbctx.fillRect(0, 0, 256, 256);
+  for (let y = 0; y < 256; y += 8) {
+    const gradWave = wbctx.createLinearGradient(0, y, 0, y + 8);
+    gradWave.addColorStop(0, '#5a5a5a');
+    gradWave.addColorStop(0.5, '#c8c8c8');
+    gradWave.addColorStop(1, '#5a5a5a');
+    wbctx.fillStyle = gradWave;
+    wbctx.fillRect(0, y, 256, 8);
+  }
+  for (let i = 0; i < 420; i++) {
+    const v = 90 + Math.floor(randWB() * 140);
+    wbctx.fillStyle = `rgba(${v},${v},${v},0.35)`;
+    wbctx.beginPath();
+    wbctx.ellipse(randWB() * 256, randWB() * 256, 8 + randWB() * 18, 2 + randWB() * 4, 0, 0, Math.PI * 2);
+    wbctx.fill();
   }
 
   // 11. Braking Distance Marker Board (100m Motorsport Board)
@@ -524,11 +612,12 @@ export function createProceduralTextures(renderer: THREE.WebGLRenderer): Procedu
   const startLineMap = configureColorTex(startCanvas, 1, 1);
   const shadowDiscMap = new THREE.CanvasTexture(shCanvas);
   const lightPoolMap = new THREE.CanvasTexture(lpCanvas);
-  const terrainGrassMap = configureColorTex(grassCanvas, 34, 34);
-  const terrainGrassBumpMap = configureLinearTex(grassBumpCanvas, 34, 34);
-  const terrainSandMap = configureColorTex(sandCanvas, 28, 28);
-  const terrainUrbanMap = configureColorTex(urbanCanvas, 36, 36);
-  const waterMap = configureColorTex(waterCanvas, 30, 30);
+  const terrainGrassMap = configureColorTex(grassCanvas, 42, 42);
+  const terrainGrassBumpMap = configureLinearTex(grassBumpCanvas, 42, 42);
+  const terrainSandMap = configureColorTex(sandCanvas, 32, 32);
+  const terrainUrbanMap = configureColorTex(urbanCanvas, 38, 38);
+  const waterMap = configureColorTex(waterCanvas, 26, 26);
+  const waterBumpMap = configureLinearTex(waterBumpCanvas, 22, 22);
   const brakeBoardMap = configureColorTex(bbCanvas, 1, 1);
   const chevronSignMap = configureColorTex(chCanvas, 1, 1);
   const highwaySignMap = configureColorTex(hwCanvas, 1, 1);
@@ -548,6 +637,7 @@ export function createProceduralTextures(renderer: THREE.WebGLRenderer): Procedu
     terrainSandMap,
     terrainUrbanMap,
     waterMap,
+    waterBumpMap,
     brakeBoardMap,
     chevronSignMap,
     highwaySignMap,
@@ -566,6 +656,7 @@ export function createProceduralTextures(renderer: THREE.WebGLRenderer): Procedu
       terrainSandMap.dispose();
       terrainUrbanMap.dispose();
       waterMap.dispose();
+      waterBumpMap.dispose();
       brakeBoardMap.dispose();
       chevronSignMap.dispose();
       highwaySignMap.dispose();

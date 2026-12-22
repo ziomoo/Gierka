@@ -2176,3 +2176,54 @@ test('Supabase Realtime URL, room slug, and room code helpers behave cleanly', (
   assert.equal(code.length, 6);
   assert.match(code, /^[A-Z0-9]{6}$/);
 });
+
+test('Going off-track during a race adds +2s time penalty after 0.75s with cooldown, and drift arenas are exempt', () => {
+  const raceTrack = TRACK_CATALOG.pierzchaly_ring;
+  const rSpline = buildTrackSpline(raceTrack);
+  const stats = computeCarStats('golf_5_gti', createEmptyBuild('FWD'), 'sandbox', DEFAULT_GIERKOWOZ_SANDBOX);
+  const s = rSpline.samples[0];
+  const car = createInitialVehicleState(rSpline, stats);
+
+  car.heading = Math.atan2(s.tz, s.tx);
+  car.x = s.x + s.rx * (rSpline.halfWidth + 2.2);
+  car.z = s.z + s.rz * (rSpline.halfWidth + 2.2);
+  car.vx = s.tx * 16;
+  car.vz = s.tz * 16;
+  car.gear = 2;
+
+  for (let i = 0; i < 45; i++) {
+    car.x = s.x + s.rx * (rSpline.halfWidth + 2.2);
+    car.z = s.z + s.rz * (rSpline.halfWidth + 2.2);
+    car.vx = s.tx * 16;
+    car.vz = s.tz * 16;
+    stepVehiclePhysics(car, stats, { ...emptyInputs, throttle: 1 }, raceTrack, rSpline, 'auto', 'race', 0.025, 2 + i * 0.025, false);
+  }
+  assert.equal(car.penaltySec, 2, 'Staying off-track >= 0.75s at speed during a race must add +2s penalty');
+  assert.equal(car.cutWarning, true);
+  assert.match(car.cutWarningText ?? '', /\+2s/);
+
+  // Cooldown prevents stacking another penalty immediately during next 0.75s
+  for (let i = 0; i < 35; i++) {
+    car.x = s.x + s.rx * (rSpline.halfWidth + 2.2);
+    car.z = s.z + s.rz * (rSpline.halfWidth + 2.2);
+    car.vx = s.tx * 16;
+    car.vz = s.tz * 16;
+    stepVehiclePhysics(car, stats, { ...emptyInputs, throttle: 1 }, raceTrack, rSpline, 'auto', 'race', 0.025, 3.2 + i * 0.025, false);
+  }
+  assert.equal(car.penaltySec, 2, 'Cooldown must prevent spamming off-track time penalties immediately');
+
+  // Drift arenas (parking_bestia_home) do NOT issue off-track excursion time penalties
+  const driftTrack = TRACK_CATALOG.parking_bestia_home;
+  const dSpline = buildTrackSpline(driftTrack);
+  const dCar = createInitialVehicleState(dSpline, stats);
+  const ds = dSpline.samples[0];
+  dCar.x = ds.x + ds.rx * (dSpline.halfWidth + 14);
+  dCar.z = ds.z + ds.rz * (dSpline.halfWidth + 14);
+  dCar.vx = ds.tx * 16;
+  dCar.vz = ds.tz * 16;
+  for (let i = 0; i < 50; i++) {
+    stepVehiclePhysics(dCar, stats, { ...emptyInputs, throttle: 1 }, driftTrack, dSpline, 'auto', 'drift', 0.025, 2 + i * 0.025, false);
+  }
+  assert.equal(dCar.penaltySec, 0, 'Drift arenas must not issue off-track excursion time penalties');
+});
+

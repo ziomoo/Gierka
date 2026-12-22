@@ -1203,6 +1203,18 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           (amb.points.material as THREE.Material)?.dispose();
           amb.texture?.dispose();
         }
+        const aw = worldGroup.userData.animatedWater as
+          | {
+              map?: THREE.Texture;
+              bumpMap?: THREE.Texture;
+              foamMat?: THREE.Material;
+            }
+          | undefined;
+        if (aw) {
+          aw.map?.dispose();
+          aw.bumpMap?.dispose();
+          aw.foamMat?.dispose();
+        }
         scene.remove(worldGroup);
         worldGroup.traverse((obj) => {
           if ((obj as THREE.Mesh).isMesh) {
@@ -2787,6 +2799,28 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         const lhBeam = worldGroup.userData.lighthouseBeam as THREE.Group | undefined;
         if (lhBeam) {
           lhBeam.rotation.y += dt * 0.38;
+        }
+        const aw = worldGroup.userData.animatedWater as
+          | {
+              map?: THREE.Texture;
+              bumpMap?: THREE.Texture;
+              foamMat?: THREE.MeshBasicMaterial;
+              speedX: number;
+              speedY: number;
+            }
+          | undefined;
+        if (aw) {
+          if (aw.map) {
+            aw.map.offset.x = (aw.map.offset.x + aw.speedX * dt) % 1;
+            aw.map.offset.y = (aw.map.offset.y + aw.speedY * dt) % 1;
+          }
+          if (aw.bumpMap) {
+            aw.bumpMap.offset.x = (aw.bumpMap.offset.x - aw.speedX * 0.72 * dt + 1) % 1;
+            aw.bumpMap.offset.y = (aw.bumpMap.offset.y - aw.speedY * 0.65 * dt + 1) % 1;
+          }
+          if (aw.foamMat) {
+            aw.foamMat.opacity = 0.48 + Math.sin(performance.now() * 0.0022) * 0.14;
+          }
         }
         const amb = worldGroup.userData.ambientParticles as
           | {

@@ -136,6 +136,8 @@ export interface VehicleSimState {
   cutWarningText: string | null;
   recoveryCount: number;
   penaltySec: number;
+  offTrackTimerSec?: number;
+  offTrackPenaltyCooldownSec?: number;
   lap: number;
   lapStartSec: number;
   currentLapSec: number;
@@ -180,6 +182,8 @@ export interface AiRivalSim {
   finishTimeSec: number;
   penaltySec?: number;
   offTrackPenalty?: boolean;
+  offTrackTimerSec?: number;
+  offTrackPenaltyCooldownSec?: number;
   eliminated: boolean;
   basePaceMs: number;
   skillFactor: number;
@@ -559,6 +563,8 @@ export function createInitialVehicleState(
     cutWarningText: null,
     recoveryCount: 0,
     penaltySec: 0,
+    offTrackTimerSec: 0,
+    offTrackPenaltyCooldownSec: 0,
     lap: 1,
     lapStartSec: 0,
     currentLapSec: 0,
@@ -615,6 +621,8 @@ export function recoverVehicleToTrack(
   state.wheelSpinRatio = 0;
   state.fallingOff = false;
   state.offTrackPenalty = false;
+  state.offTrackTimerSec = 0;
+  state.offTrackPenaltyCooldownSec = 1.5;
   state.inWater = false;
   state.rearGripRecovery = 1.0;
   state.currentDriftPoints = 0;
@@ -837,6 +845,30 @@ export function stepVehiclePhysics(
 
   const isOffRoad = fourWheelCheck.allWheelsOffTrack && !track.isElevatedZelbet && !boatInSea;
   state.offTrackPenalty = isOffRoad;
+
+  // Off-track excursion time penalty (+2s after 0.75s completely off-track during active race, 3.2s cooldown)
+  if ((state.offTrackPenaltyCooldownSec ?? 0) > 0) {
+    state.offTrackPenaltyCooldownSec = Math.max(0, (state.offTrackPenaltyCooldownSec ?? 0) - dt);
+  }
+  if (isOffRoad && !countdownActive && track.eventType === 'race') {
+    const speedKmhNow = Math.hypot(state.vx, state.vz) * 3.6;
+    if (speedKmhNow > 12) {
+      state.offTrackTimerSec = (state.offTrackTimerSec ?? 0) + dt;
+      if (state.offTrackTimerSec >= 0.75 && (state.offTrackPenaltyCooldownSec ?? 0) <= 0) {
+        const offPen = 2.0;
+        state.penaltySec = Number((state.penaltySec + offPen).toFixed(1));
+        state.offTrackPenaltyCooldownSec = 3.2;
+        state.offTrackTimerSec = 0;
+        state.cutWarning = true;
+        state.cutWarningTimer = 2.6;
+        state.cutWarningText = `WYJAZD POZA TOR · +${offPen}s KARY (ŁĄCZNIE +${state.penaltySec}s)`;
+        state.lastCallout = `WYJAZD POZA TOR (+${offPen}s KARY · ŁĄCZNIE +${state.penaltySec}s)`;
+        state.calloutTimer = 2.6;
+      }
+    }
+  } else {
+    state.offTrackTimerSec = Math.max(0, (state.offTrackTimerSec ?? 0) - dt * 1.5);
+  }
 
   const slopeAlongHeading =
     (fwdX * trackCheckBefore.sample.tx + fwdZ * trackCheckBefore.sample.tz) * trackCheckBefore.sample.ty;
@@ -2195,10 +2227,23 @@ export function stepAiRival(
   const maxRb = d <= 2 ? 0.92 : d <= 4 ? 0.99 : 1.08;
   const rubberBand = Math.max(minRb, Math.min(maxRb, 1 + gap * (d <= 2 ? 0.1 : d <= 4 ? 0.18 : 0.24)));
 
-  // Check current track boundaries for realistic bot off-track slowdown & Zelbet penalties
+  // Check current track boundaries for realistic bot off-track slowdown & time penalties
   const preInfo = findClosestOnTrack(spline, rival.x, rival.z, track.isElevatedZelbet, rival.sampleIndex);
   const offTrackMult = preInfo.offTrack && !track.isElevatedZelbet ? 0.66 : 1.0;
   rival.offTrackPenalty = preInfo.offTrack;
+  if ((rival.offTrackPenaltyCooldownSec ?? 0) > 0) {
+    rival.offTrackPenaltyCooldownSec = Math.max(0, (rival.offTrackPenaltyCooldownSec ?? 0) - dt);
+  }
+  if (preInfo.offTrack && !track.isElevatedZelbet && !countdownActive && rival.speedMs > 4) {
+    rival.offTrackTimerSec = (rival.offTrackTimerSec ?? 0) + dt;
+    if (rival.offTrackTimerSec >= 0.75 && (rival.offTrackPenaltyCooldownSec ?? 0) <= 0) {
+      rival.penaltySec = Number(((rival.penaltySec ?? 0) + 2).toFixed(1));
+      rival.offTrackTimerSec = 0;
+      rival.offTrackPenaltyCooldownSec = 3.2;
+    }
+  } else {
+    rival.offTrackTimerSec = Math.max(0, (rival.offTrackTimerSec ?? 0) - dt * 1.5);
+  }
 
   const rawTarget = rival.basePaceMs * cornerSlowdown * rubberBand * rival.skillFactor * offTrackMult;
   const targetSpeed = rival.maxSpeedMs ? Math.min(rival.maxSpeedMs * offTrackMult, rawTarget) : rawTarget;

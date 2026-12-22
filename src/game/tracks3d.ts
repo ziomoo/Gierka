@@ -19,6 +19,175 @@ function createSoftParticleTexture(): THREE.CanvasTexture {
   return tex;
 }
 
+function createGrassTuftGeometry(): THREE.BufferGeometry {
+  // 3 crossed tapered grass blades (6 double-sided triangles) with dark-root to bright-tip vertex colors
+  const positions: number[] = [];
+  const colors: number[] = [];
+  const indices: number[] = [];
+  const bladeSpecs = [
+    { angle: 0, h: 1.0, w: 0.48, tilt: 0.14 },
+    { angle: Math.PI / 3, h: 0.88, w: 0.44, tilt: -0.12 },
+    { angle: (Math.PI * 2) / 3, h: 0.94, w: 0.46, tilt: 0.1 },
+  ];
+  for (let b = 0; b < bladeSpecs.length; b++) {
+    const { angle, h, w, tilt } = bladeSpecs[b];
+    const cx = Math.cos(angle) * w;
+    const cz = Math.sin(angle) * w;
+    const tx = -Math.sin(angle) * tilt;
+    const tz = Math.cos(angle) * tilt;
+    const base = positions.length / 3;
+    positions.push(-cx, 0, -cz, cx, 0, cz, tx, h, tz);
+    // Root darker, tip brighter for crisp sunlight feel
+    colors.push(0.45, 0.52, 0.38, 0.45, 0.52, 0.38, 1.0, 1.0, 0.88);
+    indices.push(base, base + 1, base + 2);
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+function addDetailedGrassAndShrubs(
+  group: THREE.Group,
+  spline: TrackSpline,
+  theme: TrackDefinition['theme'],
+  grassCount: number,
+  shrubCount: number,
+  extraBounds?: { minX: number; maxX: number; minZ: number; maxZ: number },
+  excludeDisc?: { x: number; z: number; r: number },
+): void {
+  const dummy = new THREE.Object3D();
+  const color = new THREE.Color();
+  const isBieszczady = theme === 'bieszczady';
+  const isTatry = theme === 'tatry_alpine';
+  const isMazury = theme === 'mazury_lake';
+  const isSand = theme === 'coastal_hel';
+
+  const tuftGeo = createGrassTuftGeometry();
+  const tuftMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    vertexColors: true,
+    roughness: 0.9,
+    metalness: 0.0,
+    side: THREE.DoubleSide,
+  });
+  const tufts = new THREE.InstancedMesh(tuftGeo, tuftMat, grassCount);
+  let gPlaced = 0;
+
+  const shrubGeo = new THREE.DodecahedronGeometry(1.0, 0);
+  const shrubMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.88 });
+  const shrubs = new THREE.InstancedMesh(shrubGeo, shrubMat, shrubCount);
+  let sPlaced = 0;
+
+  const pickGrassHue = (i: number) => {
+    if (isBieszczady) return { h: 0.11 + ((i * 19) % 10) * 0.008, s: 0.56, l: 0.34 + (i % 5) * 0.045 };
+    if (isSand) return { h: 0.19 + (i % 4) * 0.02, s: 0.38, l: 0.36 + (i % 4) * 0.04 };
+    if (isTatry) return { h: 0.28 + (i % 4) * 0.022, s: 0.4, l: 0.28 + (i % 4) * 0.04 };
+    if (isMazury) return { h: 0.29 + (i % 5) * 0.015, s: 0.5, l: 0.27 + (i % 5) * 0.04 };
+    return { h: 0.27 + (i % 5) * 0.018, s: 0.46, l: 0.28 + (i % 5) * 0.04 };
+  };
+
+  for (let i = 0; i < grassCount * 2 && gPlaced < grassCount; i++) {
+    const s = spline.samples[(i * 3 + (i % 7)) % spline.samples.length];
+    const side = i % 2 === 0 ? 1 : -1;
+    const minOff = isSand ? spline.halfWidth + 2.8 : spline.halfWidth + 3.2;
+    const maxExtra = isSand ? 12 : extraBounds ? 56 : 58;
+    const offset = minOff + (((i * 37) % 100) / 100) * maxExtra;
+    const gx = s.x + s.rx * side * offset + Math.sin(i * 1.9) * 1.8;
+    const gz = s.z + s.rz * side * offset + Math.cos(i * 2.3) * 1.8;
+
+    if (
+      extraBounds &&
+      gx > extraBounds.minX - 2 &&
+      gx < extraBounds.maxX + 2 &&
+      gz > extraBounds.minZ - 2 &&
+      gz < extraBounds.maxZ + 2
+    ) {
+      continue;
+    }
+    if (excludeDisc && (gx - excludeDisc.x) ** 2 + (gz - excludeDisc.z) ** 2 < excludeDisc.r ** 2) {
+      continue;
+    }
+
+    let blocked = false;
+    for (let j = 0; j < spline.samples.length; j += 4) {
+      const sj = spline.samples[j];
+      if ((gx - sj.x) ** 2 + (gz - sj.z) ** 2 < (spline.halfWidth + 2.4) ** 2) {
+        blocked = true;
+        break;
+      }
+    }
+    if (blocked) continue;
+
+    const gy = isSand ? s.y - 0.3 : sampleTerrainY(spline, gx, gz, theme);
+    const scW = 0.8 + ((i * 13) % 7) * 0.16;
+    const scH = (isSand ? 0.95 : 0.72) + ((i * 11) % 6) * 0.18;
+    dummy.position.set(gx, gy - 0.08, gz);
+    dummy.rotation.set(0, i * 0.83, 0);
+    dummy.scale.set(scW, scH, scW);
+    dummy.updateMatrix();
+    tufts.setMatrixAt(gPlaced, dummy.matrix);
+    const c = pickGrassHue(i);
+    color.setHSL(c.h, c.s, c.l);
+    tufts.setColorAt(gPlaced, color);
+    gPlaced++;
+  }
+  tufts.count = gPlaced;
+  tufts.receiveShadow = true;
+  tufts.computeBoundingSphere();
+  if (gPlaced > 0) group.add(tufts);
+
+  for (let i = 0; i < shrubCount * 3 && sPlaced < shrubCount; i++) {
+    const s = spline.samples[(i * 11 + (i % 5)) % spline.samples.length];
+    const side = i % 2 === 0 ? 1 : -1;
+    const offset = spline.halfWidth + (isSand ? 5.5 : 8.5) + ((i * 23) % (isSand ? 9 : 46));
+    const bx = s.x + s.rx * side * offset;
+    const bz = s.z + s.rz * side * offset;
+    if (
+      extraBounds &&
+      bx > extraBounds.minX - 3 &&
+      bx < extraBounds.maxX + 3 &&
+      bz > extraBounds.minZ - 3 &&
+      bz < extraBounds.maxZ + 3
+    ) {
+      continue;
+    }
+    if (excludeDisc && (bx - excludeDisc.x) ** 2 + (bz - excludeDisc.z) ** 2 < excludeDisc.r ** 2) {
+      continue;
+    }
+    let blocked = false;
+    for (let j = 0; j < spline.samples.length; j += 4) {
+      const sj = spline.samples[j];
+      if ((bx - sj.x) ** 2 + (bz - sj.z) ** 2 < (spline.halfWidth + 5.2) ** 2) {
+        blocked = true;
+        break;
+      }
+    }
+    if (blocked) continue;
+    const gy = isSand ? s.y - 0.34 : sampleTerrainY(spline, bx, bz, theme);
+    const sc = 0.85 + ((i * 7) % 6) * 0.24;
+    dummy.position.set(bx, gy + sc * 0.38 - 0.2, bz);
+    dummy.rotation.set(i * 0.2, i * 1.1, 0);
+    dummy.scale.set(sc * 1.25, sc * 0.68, sc * 1.1);
+    dummy.updateMatrix();
+    shrubs.setMatrixAt(sPlaced, dummy.matrix);
+    if (isBieszczady) {
+      color.setHSL(0.08 + (sPlaced % 4) * 0.05, 0.52, 0.24 + (sPlaced % 4) * 0.04);
+    } else {
+      color.setHSL(0.28 + (sPlaced % 4) * 0.02, 0.45, 0.20 + (sPlaced % 4) * 0.035);
+    }
+    shrubs.setColorAt(sPlaced, color);
+    sPlaced++;
+  }
+  shrubs.count = sPlaced;
+  shrubs.castShadow = true;
+  shrubs.receiveShadow = true;
+  shrubs.computeBoundingSphere();
+  if (sPlaced > 0) group.add(shrubs);
+}
+
 function addRoadsideTrees(
   group: THREE.Group,
   spline: TrackSpline,
@@ -28,88 +197,166 @@ function addRoadsideTrees(
   hueBase: number,
   hueSpread: number,
   lightBase: number,
+  broadleafRatio = 0.32,
+  excludeDisc?: { x: number; z: number; r: number },
 ): void {
   const dummy = new THREE.Object3D();
   const color = new THREE.Color();
-  const trunkGeo = new THREE.CylinderGeometry(0.26, 0.4, 3.4, 6);
-  const crownLowGeo = new THREE.ConeGeometry(2.6, 7.0, 7);
-  const crownTopGeo = new THREE.ConeGeometry(1.9, 6.0, 7);
-  const trunkMat = new THREE.MeshStandardMaterial({ color: 0x4b3621, roughness: 0.92 });
-  const crownMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.86 });
+  const coniferMax = Math.max(1, Math.round(treeCount * (1 - broadleafRatio)));
+  const broadleafMax = Math.max(0, treeCount - coniferMax);
 
-  const trunks = new THREE.InstancedMesh(trunkGeo, trunkMat, treeCount);
-  const crownsLow = new THREE.InstancedMesh(crownLowGeo, crownMat, treeCount);
-  const crownsTop = new THREE.InstancedMesh(crownTopGeo, crownMat, treeCount);
+  const trunkGeo = new THREE.CylinderGeometry(0.24, 0.44, 4.2, 7);
+  const bough1Geo = new THREE.ConeGeometry(3.0, 5.4, 8);
+  const bough2Geo = new THREE.ConeGeometry(2.3, 4.8, 8);
+  const bough3Geo = new THREE.ConeGeometry(1.5, 4.2, 7);
+  const trunkMat = new THREE.MeshStandardMaterial({ color: 0x4b331f, roughness: 0.94 });
+  const crownMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.84 });
+
+  const trunks = new THREE.InstancedMesh(trunkGeo, trunkMat, coniferMax);
+  const boughs1 = new THREE.InstancedMesh(bough1Geo, crownMat, coniferMax);
+  const boughs2 = new THREE.InstancedMesh(bough2Geo, crownMat, coniferMax);
+  const boughs3 = new THREE.InstancedMesh(bough3Geo, crownMat, coniferMax);
+
+  const bTrunkGeo = new THREE.CylinderGeometry(0.26, 0.46, 5.0, 7);
+  const bCanopyGeo = new THREE.DodecahedronGeometry(2.4, 1);
+  const bTrunks = new THREE.InstancedMesh(bTrunkGeo, trunkMat, Math.max(1, broadleafMax));
+  const bCanopyA = new THREE.InstancedMesh(bCanopyGeo, crownMat, Math.max(1, broadleafMax));
+  const bCanopyB = new THREE.InstancedMesh(bCanopyGeo, crownMat, Math.max(1, broadleafMax));
+  const bCanopyC = new THREE.InstancedMesh(bCanopyGeo, crownMat, Math.max(1, broadleafMax));
 
   const s0 = spline.samples[0];
-  const footprints: Array<{ x: number; z: number; r: number }> = [{ x: s0.x, z: s0.z, r: 42 }];
-  let placed = 0;
+  const footprints: Array<{ x: number; z: number; r: number }> = [{ x: s0.x, z: s0.z, r: 44 }];
+  let cPlaced = 0;
+  let bPlaced = 0;
 
-  for (let i = 0; i < treeCount * 4 && placed < treeCount; i++) {
+  for (let i = 0; i < treeCount * 4 && cPlaced + bPlaced < treeCount; i++) {
     const s = spline.samples[(i * 7 + (i % 3)) % spline.samples.length];
     const side = i % 2 === 0 ? 1 : -1;
-    const offset = spline.halfWidth + minOffsetExtra + ((i * 23) % 88);
+    const offset = spline.halfWidth + minOffsetExtra + ((i * 23) % 96);
     const tx = s.x + s.rx * side * offset;
     const tz = s.z + s.rz * side * offset;
 
     let blocked = false;
-    for (let j = 0; j < spline.samples.length; j += 3) {
+    if (excludeDisc && (tx - excludeDisc.x) ** 2 + (tz - excludeDisc.z) ** 2 < (excludeDisc.r + 4.5) ** 2) {
+      blocked = true;
+    }
+    for (let j = 0; !blocked && j < spline.samples.length; j += 3) {
       const sj = spline.samples[j];
       const dx = tx - sj.x;
       const dz = tz - sj.z;
-      if (dx * dx + dz * dz < (spline.halfWidth + Math.max(9.5, minOffsetExtra - 2.5)) ** 2) {
+      if (dx * dx + dz * dz < (spline.halfWidth + Math.max(10.5, minOffsetExtra - 2.0)) ** 2) {
         blocked = true;
         break;
       }
     }
     if (!blocked) {
-      for (let k = Math.max(0, footprints.length - 60); k < footprints.length; k++) {
+      for (let k = Math.max(0, footprints.length - 64); k < footprints.length; k++) {
         const fp = footprints[k];
-        if ((tx - fp.x) ** 2 + (tz - fp.z) ** 2 < (fp.r + 3.0) ** 2) {
+        if ((tx - fp.x) ** 2 + (tz - fp.z) ** 2 < (fp.r + 3.2) ** 2) {
           blocked = true;
           break;
         }
       }
     }
     if (blocked) continue;
-    footprints.push({ x: tx, z: tz, r: 3.0 });
+    footprints.push({ x: tx, z: tz, r: 3.2 });
 
-    const scale = 0.78 + ((i * 17) % 8) * 0.13;
-    const gy = sampleTerrainY(spline, tx, tz, theme) - 0.55;
-    dummy.position.set(tx, gy + 1.5 * scale, tz);
-    dummy.rotation.set(0, i * 0.91, 0);
-    dummy.scale.set(scale, scale, scale);
-    dummy.updateMatrix();
-    trunks.setMatrixAt(placed, dummy.matrix);
+    const scale = 0.78 + ((i * 17) % 8) * 0.14;
+    const gy = sampleTerrainY(spline, tx, tz, theme) - 0.6;
+    const wantBroadleaf = broadleafMax > 0 && bPlaced < broadleafMax && (i % 10 < broadleafRatio * 10 || cPlaced >= coniferMax);
 
-    dummy.position.set(tx, gy + 5.1 * scale, tz);
-    dummy.updateMatrix();
-    crownsLow.setMatrixAt(placed, dummy.matrix);
+    if (wantBroadleaf) {
+      dummy.position.set(tx, gy + 2.2 * scale, tz);
+      dummy.rotation.set(0, i * 0.91, 0);
+      dummy.scale.set(scale, scale, scale);
+      dummy.updateMatrix();
+      bTrunks.setMatrixAt(bPlaced, dummy.matrix);
 
-    dummy.position.set(tx, gy + 8.4 * scale, tz);
-    dummy.updateMatrix();
-    crownsTop.setMatrixAt(placed, dummy.matrix);
+      // Layered asymmetric 3-lobe broadleaf crown
+      dummy.position.set(tx, gy + 5.6 * scale, tz);
+      dummy.scale.set(scale * 1.15, scale * 0.88, scale * 1.05);
+      dummy.updateMatrix();
+      bCanopyA.setMatrixAt(bPlaced, dummy.matrix);
 
-    color.setHSL(
-      hueBase + (((i * 37) % 100) / 100) * hueSpread,
-      0.42 + (placed % 3) * 0.08,
-      lightBase + (placed % 5) * 0.035,
-    );
-    crownsLow.setColorAt(placed, color);
-    crownsTop.setColorAt(placed, color);
-    placed++;
+      dummy.position.set(tx + Math.cos(i) * 1.25 * scale, gy + 4.9 * scale, tz + Math.sin(i) * 1.1 * scale);
+      dummy.scale.set(scale * 0.82, scale * 0.7, scale * 0.82);
+      dummy.updateMatrix();
+      bCanopyB.setMatrixAt(bPlaced, dummy.matrix);
+
+      dummy.position.set(tx - Math.cos(i * 1.3) * 1.05 * scale, gy + 6.3 * scale, tz - Math.sin(i * 1.3) * 0.95 * scale);
+      dummy.scale.set(scale * 0.76, scale * 0.68, scale * 0.76);
+      dummy.updateMatrix();
+      bCanopyC.setMatrixAt(bPlaced, dummy.matrix);
+
+      const h = hueBase + (((i * 37) % 100) / 100) * hueSpread;
+      color.setHSL(h, 0.44 + (bPlaced % 3) * 0.08, lightBase + (bPlaced % 4) * 0.032);
+      bCanopyA.setColorAt(bPlaced, color);
+      color.offsetHSL(0.015, -0.04, -0.04);
+      bCanopyB.setColorAt(bPlaced, color);
+      color.offsetHSL(-0.01, 0.04, 0.07);
+      bCanopyC.setColorAt(bPlaced, color);
+      bPlaced++;
+    } else if (cPlaced < coniferMax) {
+      dummy.position.set(tx, gy + 1.9 * scale, tz);
+      dummy.rotation.set(0, i * 0.91, 0);
+      dummy.scale.set(scale, scale, scale);
+      dummy.updateMatrix();
+      trunks.setMatrixAt(cPlaced, dummy.matrix);
+
+      dummy.position.set(tx, gy + 4.9 * scale, tz);
+      dummy.updateMatrix();
+      boughs1.setMatrixAt(cPlaced, dummy.matrix);
+
+      dummy.position.set(tx, gy + 7.6 * scale, tz);
+      dummy.updateMatrix();
+      boughs2.setMatrixAt(cPlaced, dummy.matrix);
+
+      dummy.position.set(tx, gy + 10.1 * scale, tz);
+      dummy.updateMatrix();
+      boughs3.setMatrixAt(cPlaced, dummy.matrix);
+
+      const h = hueBase + (((i * 29) % 100) / 100) * hueSpread * 0.65;
+      color.setHSL(h, 0.42 + (cPlaced % 3) * 0.06, lightBase - 0.03 + (cPlaced % 4) * 0.025);
+      boughs1.setColorAt(cPlaced, color);
+      color.offsetHSL(0, 0.02, 0.03);
+      boughs2.setColorAt(cPlaced, color);
+      color.offsetHSL(0, 0.03, 0.05);
+      boughs3.setColorAt(cPlaced, color);
+      cPlaced++;
+    }
   }
 
-  trunks.count = placed;
-  crownsLow.count = placed;
-  crownsTop.count = placed;
-  trunks.castShadow = true;
-  crownsLow.castShadow = true;
-  crownsTop.castShadow = true;
-  trunks.computeBoundingSphere();
-  crownsLow.computeBoundingSphere();
-  crownsTop.computeBoundingSphere();
-  group.add(trunks, crownsLow, crownsTop);
+  trunks.count = cPlaced;
+  boughs1.count = cPlaced;
+  boughs2.count = cPlaced;
+  boughs3.count = cPlaced;
+  if (cPlaced > 0) {
+    trunks.castShadow = true;
+    boughs1.castShadow = true;
+    boughs2.castShadow = true;
+    boughs3.castShadow = true;
+    trunks.computeBoundingSphere();
+    boughs1.computeBoundingSphere();
+    boughs2.computeBoundingSphere();
+    boughs3.computeBoundingSphere();
+    group.add(trunks, boughs1, boughs2, boughs3);
+  }
+
+  if (bPlaced > 0) {
+    bTrunks.count = bPlaced;
+    bCanopyA.count = bPlaced;
+    bCanopyB.count = bPlaced;
+    bCanopyC.count = bPlaced;
+    bTrunks.castShadow = true;
+    bCanopyA.castShadow = true;
+    bCanopyB.castShadow = true;
+    bCanopyC.castShadow = true;
+    bTrunks.computeBoundingSphere();
+    bCanopyA.computeBoundingSphere();
+    bCanopyB.computeBoundingSphere();
+    bCanopyC.computeBoundingSphere();
+    group.add(bTrunks, bCanopyA, bCanopyB, bCanopyC);
+  }
 }
 
 function createRoadGeometry(
@@ -264,15 +511,21 @@ function createShoulderEmbankmentGeometry(
   const hw = spline.halfWidth;
   const isNight = theme === 'katowice_night';
   const isSand = theme === 'coastal_hel';
-  const isGrass = theme === 'mountains_sowie' || theme === 'nurburgring' || theme === 'tatry_alpine';
+  const isGrass =
+    theme === 'mountains_sowie' ||
+    theme === 'nurburgring' ||
+    theme === 'tatry_alpine' ||
+    theme === 'mazury_lake' ||
+    theme === 'silesia_gp';
+  const isBieszczady = theme === 'bieszczady';
 
-  const shR = isDrift ? (isNight ? 0.28 : 0.44) : isSand ? 0.86 : isNight ? 0.32 : 0.56;
-  const shG = isDrift ? (isNight ? 0.30 : 0.45) : isSand ? 0.78 : isNight ? 0.34 : 0.55;
-  const shB = isDrift ? (isNight ? 0.36 : 0.48) : isSand ? 0.60 : isNight ? 0.40 : 0.51;
+  const shR = isDrift ? (isNight ? 0.28 : 0.44) : isSand ? 0.86 : isNight ? 0.32 : 0.54;
+  const shG = isDrift ? (isNight ? 0.30 : 0.45) : isSand ? 0.78 : isNight ? 0.34 : 0.52;
+  const shB = isDrift ? (isNight ? 0.36 : 0.48) : isSand ? 0.60 : isNight ? 0.40 : 0.47;
 
-  const emR = isDrift ? shR * 0.72 : isSand ? 0.80 : isGrass ? 0.32 : isNight ? 0.22 : 0.40;
-  const emG = isDrift ? shG * 0.72 : isSand ? 0.70 : isGrass ? 0.46 : isNight ? 0.24 : 0.43;
-  const emB = isDrift ? shB * 0.72 : isSand ? 0.50 : isGrass ? 0.28 : isNight ? 0.30 : 0.38;
+  const emR = isDrift ? shR * 0.72 : isSand ? 0.80 : isBieszczady ? 0.48 : isGrass ? 0.26 : isNight ? 0.22 : 0.38;
+  const emG = isDrift ? shG * 0.72 : isSand ? 0.70 : isBieszczady ? 0.41 : isGrass ? 0.42 : isNight ? 0.24 : 0.41;
+  const emB = isDrift ? shB * 0.72 : isSand ? 0.50 : isBieszczady ? 0.22 : isGrass ? 0.22 : isNight ? 0.30 : 0.36;
 
   const positions: number[] = [];
   const colors: number[] = [];
@@ -346,10 +599,19 @@ function sampleTerrainY(
 ): number {
   if (theme === 'zelbet_sky') return -1.6;
   if (theme === 'coastal_hel') return -0.35;
+  // Keep open home parking lot & adjacent house yard completely flat so grass never clips the tarmac
+  if (theme === 'parking_bestia') {
+    const b = PARKING_BESTIA_LOT_BOUNDS;
+    if (wx > b.minX - 28 && wx < b.maxX + 95 && wz > b.minZ - 28 && wz < b.maxZ + 28) {
+      return -0.28;
+    }
+  }
   const samples = spline.samples;
-  const sampleStep = Math.max(2, Math.floor(samples.length / 80));
-  const clearRadius = spline.halfWidth + 15;
-  const blendBand = 26;
+  // Tight sampling so NO curved roadbed vertex is ever skipped
+  const sampleStep = Math.max(1, Math.floor(samples.length / 240));
+  // Wide clear roadbed buffer (prevents coarse hillside triangles from slicing across asphalt, curbs, or cars!)
+  const clearRadius = spline.halfWidth + 24;
+  const blendBand = 64;
   const isMountain =
     theme === 'tatry_alpine' ||
     theme === 'mountains_sowie' ||
@@ -358,14 +620,14 @@ function sampleTerrainY(
     theme === 'mazury_lake';
   const hillAmp =
     theme === 'tatry_alpine' || theme === 'bieszczady'
-      ? 1.85
+      ? 1.75
       : isMountain
-        ? 1.25
+        ? 1.2
         : theme === 'silesia_gp'
-          ? 0.65
+          ? 0.58
           : theme === 'parking_bestia'
             ? 0.14
-            : 0.42;
+            : 0.38;
 
   let minDistSq = Infinity;
   let nearY = 0;
@@ -381,17 +643,21 @@ function sampleTerrainY(
   }
 
   const dist = Math.sqrt(minDistSq);
+  const corridorY = Math.min(-0.46, nearY - 0.58);
+  if (dist <= clearRadius) {
+    return corridorY;
+  }
   const blend = Math.max(0, Math.min(1, (dist - clearRadius) / blendBand));
   const smoothBlend = blend * blend * (3 - 2 * blend);
+  const gentleRamp = smoothBlend * smoothBlend; // keeps slopes gentle near the shoulder before rising into peaks!
 
   const wave =
-    Math.sin(wx * 0.017) * Math.cos(wz * 0.019) * 10.5 +
+    Math.sin(wx * 0.016) * Math.cos(wz * 0.018) * 10.5 +
     Math.sin((wx + wz) * 0.008) * 13.5 +
-    Math.cos(wx * 0.041 - wz * 0.032) * 3.8;
+    Math.cos(wx * 0.039 - wz * 0.031) * 3.4;
 
-  const corridorY = Math.min(-0.34, nearY - 0.38);
-  const outerY = Math.max(-0.48, nearY - 0.44 + Math.max(0, wave + 4) * hillAmp);
-  return corridorY * (1 - smoothBlend) + outerY * smoothBlend;
+  const outerY = Math.max(-0.56, nearY - 0.58 + Math.max(0, wave + 4) * hillAmp);
+  return corridorY * (1 - gentleRamp) + outerY * gentleRamp;
 }
 
 function createSculptedTerrainGeometry(
@@ -401,8 +667,9 @@ function createSculptedTerrainGeometry(
   span: number,
   theme: TrackDefinition['theme'],
 ): THREE.BufferGeometry {
-  const segs = 64;
-  const size = span * 2.15;
+  // High-resolution 136x136 terrain mesh eliminates coarse diagonal triangles slicing across roads!
+  const segs = 136;
+  const size = span * 2.18;
   const geo = new THREE.PlaneGeometry(size, size, segs, segs);
   geo.rotateX(-Math.PI / 2);
 
@@ -415,38 +682,76 @@ function createSculptedTerrainGeometry(
     theme === 'bieszczady' ||
     theme === 'mazury_lake';
 
+  const samples = spline.samples;
+  const clampStep = Math.max(1, Math.floor(samples.length / 260));
+  const hardClearSq = (spline.halfWidth + 24) ** 2;
+
   for (let i = 0; i < pos.count; i++) {
     const wx = pos.getX(i) + centerX;
     const wz = pos.getZ(i) + centerZ;
-    const finalY = sampleTerrainY(spline, wx, wz, theme);
-    pos.setXYZ(i, wx, finalY, wz);
+    let finalY = sampleTerrainY(spline, wx, wz, theme);
 
-    // Rich vertex shading by theme & elevation
-    let r = 0.72, g = 0.75, b = 0.7;
+    // Final safety roadbed clamp guarantees zero terrain triangle ever rises above the asphalt or guardrail
+    let nearDistSq = Infinity;
+    let nearY = 0;
+    for (let j = 0; j < samples.length; j += clampStep) {
+      const s = samples[j];
+      const dx = wx - s.x;
+      const dz = wz - s.z;
+      const dSq = dx * dx + dz * dz;
+      if (dSq < nearDistSq) {
+        nearDistSq = dSq;
+        nearY = s.y;
+      }
+    }
+    if (nearDistSq < hardClearSq) {
+      finalY = Math.min(finalY, nearY - 0.62);
+    }
+
+    pos.setXYZ(i, wx, finalY, wz);
+  }
+
+  geo.computeVertexNormals();
+  const normals = geo.attributes.normal as THREE.BufferAttribute;
+
+  for (let i = 0; i < pos.count; i++) {
+    const finalY = pos.getY(i);
+    const slopeRock = Math.max(0, Math.min(1, (0.91 - normals.getY(i)) / 0.24));
+
+    let r = 0.62, g = 0.72, b = 0.56;
     if (isMountain) {
-      const elevNorm = Math.max(0, Math.min(1, finalY / 28));
+      const elevNorm = Math.max(0, Math.min(1, finalY / 30));
       if (theme === 'tatry_alpine') {
-        r = 0.55 + elevNorm * 0.36;
-        g = 0.68 + elevNorm * 0.24;
-        b = 0.55 + elevNorm * 0.36;
+        r = 0.52 + elevNorm * 0.34;
+        g = 0.64 + elevNorm * 0.24;
+        b = 0.52 + elevNorm * 0.34;
       } else if (theme === 'bieszczady') {
-        // Golden autumn połoniny slopes
-        r = 0.78 + elevNorm * 0.14;
-        g = 0.66 - elevNorm * 0.04;
-        b = 0.36 + elevNorm * 0.08;
+        // Golden autumn połoniny meadows blending to warm russet ridges
+        r = 0.74 + elevNorm * 0.16;
+        g = 0.62 - elevNorm * 0.04;
+        b = 0.30 + elevNorm * 0.06;
       } else if (theme === 'mazury_lake') {
-        r = 0.54 + elevNorm * 0.16;
-        g = 0.76 + elevNorm * 0.12;
-        b = 0.48 + elevNorm * 0.1;
+        r = 0.46 + elevNorm * 0.14;
+        g = 0.72 + elevNorm * 0.1;
+        b = 0.40 + elevNorm * 0.08;
       } else {
-        r = 0.68 + elevNorm * 0.2;
-        g = 0.78 + elevNorm * 0.14;
-        b = 0.62 + elevNorm * 0.12;
+        r = 0.58 + elevNorm * 0.18;
+        g = 0.72 + elevNorm * 0.12;
+        b = 0.50 + elevNorm * 0.10;
+      }
+      // Steep hillsides blend cleanly into earthy rock / granite strata!
+      if (slopeRock > 0) {
+        const rockR = theme === 'bieszczady' ? 0.46 : 0.42;
+        const rockG = theme === 'bieszczady' ? 0.39 : 0.42;
+        const rockB = theme === 'bieszczady' ? 0.32 : 0.45;
+        r = r * (1 - slopeRock) + rockR * slopeRock;
+        g = g * (1 - slopeRock) + rockG * slopeRock;
+        b = b * (1 - slopeRock) + rockB * slopeRock;
       }
     } else if (theme === 'silesia_gp') {
-      r = 0.62;
-      g = 0.74;
-      b = 0.56;
+      r = 0.54;
+      g = 0.70;
+      b = 0.46;
     } else if (theme === 'katowice_night') {
       r = 0.36;
       g = 0.4;
@@ -457,9 +762,9 @@ function createSculptedTerrainGeometry(
       b = 0.48;
     } else {
       const t = Math.max(0, Math.min(1, finalY / 12));
-      r = 0.74 - t * 0.08;
-      g = 0.76 - t * 0.06;
-      b = 0.72 - t * 0.08;
+      r = 0.68 - t * 0.08;
+      g = 0.74 - t * 0.06;
+      b = 0.62 - t * 0.08;
     }
     colors[i * 3] = r;
     colors[i * 3 + 1] = g;
@@ -467,7 +772,6 @@ function createSculptedTerrainGeometry(
   }
 
   geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
-  geo.computeVertexNormals();
   return geo;
 }
 
@@ -642,16 +946,68 @@ export function buildTrackEnvironment(
 
   // 1. Sculpted Textured Terrain (or Baltic Sea water + sandy dunes for coastal_hel!)
   if (track.theme === 'coastal_hel') {
+    const seaMap = textures.waterMap.clone();
+    seaMap.wrapS = THREE.RepeatWrapping;
+    seaMap.wrapT = THREE.RepeatWrapping;
+    seaMap.repeat.set(34, 34);
+    seaMap.needsUpdate = true;
+    const seaBump = textures.waterBumpMap.clone();
+    seaBump.wrapS = THREE.RepeatWrapping;
+    seaBump.wrapT = THREE.RepeatWrapping;
+    seaBump.repeat.set(28, 28);
+    seaBump.needsUpdate = true;
     const seaMat = new THREE.MeshStandardMaterial({
-      map: textures.waterMap,
-      color: 0xffffff,
-      roughness: 0.22,
-      metalness: 0.22,
+      map: seaMap,
+      bumpMap: seaBump,
+      bumpScale: 0.24,
+      color: 0xdcf4ff,
+      roughness: 0.14,
+      metalness: 0.38,
     });
-    const seaPlane = new THREE.Mesh(new THREE.PlaneGeometry(span * 2.4, span * 2.4), seaMat);
+    const seaPlane = new THREE.Mesh(new THREE.PlaneGeometry(span * 2.6, span * 2.6), seaMat);
     seaPlane.rotation.x = -Math.PI / 2;
-    seaPlane.position.set(centerX, -0.46, centerZ);
+    seaPlane.position.set(centerX, -0.48, centerZ);
+    seaPlane.receiveShadow = true;
     group.add(seaPlane);
+
+    // Coastal turquoise shallow halo + crisp white shoreline surf foam around Hel sand dunes
+    const shallowGeo = createRoadGeometry(
+      { ...spline, halfWidth: spline.halfWidth + 28 } as TrackSpline,
+      0.2,
+      10,
+    );
+    const shallowMat = new THREE.MeshBasicMaterial({
+      color: 0x38bdf8,
+      transparent: true,
+      opacity: 0.34,
+      depthWrite: false,
+    });
+    const shallowMesh = new THREE.Mesh(shallowGeo, shallowMat);
+    shallowMesh.position.y = -0.42;
+    group.add(shallowMesh);
+
+    const foamGeo = createRoadGeometry(
+      { ...spline, halfWidth: spline.halfWidth + 21.5 } as TrackSpline,
+      0.08,
+      3,
+    );
+    const foamMat = new THREE.MeshBasicMaterial({
+      color: 0xf0f9ff,
+      transparent: true,
+      opacity: 0.56,
+      depthWrite: false,
+    });
+    const foamMesh = new THREE.Mesh(foamGeo, foamMat);
+    foamMesh.position.y = -0.37;
+    group.add(foamMesh);
+
+    group.userData.animatedWater = {
+      map: seaMap,
+      bumpMap: seaBump,
+      foamMat,
+      speedX: 0.018,
+      speedY: 0.011,
+    };
 
     // Sandy causeway ribbon + grassy dune shoulder underneath the coastal road
     const sandGeo = createRoadGeometry(
@@ -671,6 +1027,7 @@ export function buildTrackEnvironment(
     sandMesh.position.y = -0.26;
     sandMesh.receiveShadow = true;
     group.add(sandMesh);
+    addDetailedGrassAndShrubs(group, spline, track.theme, 1200, 110);
   } else {
     const isGrassTheme =
       track.theme === 'mountains_sowie' ||
@@ -1445,113 +1802,78 @@ export function buildTrackEnvironment(
     const isTatry = track.theme === 'tatry_alpine';
     const isBieszczady = track.theme === 'bieszczady';
     const isMazury = track.theme === 'mazury_lake';
-    const treeCount = 380;
-    const trunkGeo = new THREE.CylinderGeometry(0.28, 0.42, 3.4, 6);
-    const crownLowGeo = new THREE.ConeGeometry(2.7, 7.2, 7);
-    const crownTopGeo = new THREE.ConeGeometry(2.0, 6.2, 7);
-    const trunkMat = new THREE.MeshStandardMaterial({ color: 0x4b3621, roughness: 0.9 });
-    const crownMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.84 });
-
-    const trunks = new THREE.InstancedMesh(trunkGeo, trunkMat, treeCount);
-    const crownsLow = new THREE.InstancedMesh(crownLowGeo, crownMat, treeCount);
-    const crownsTop = new THREE.InstancedMesh(crownTopGeo, crownMat, treeCount);
-
     const mountainFootprints: Array<{ x: number; z: number; r: number }> = [
-      { x: s0.x, z: s0.z, r: 42 },
+      { x: s0.x, z: s0.z, r: 32 },
     ];
-    const fitsMountain = (px: number, pz: number, r: number) => {
+    let mazuryLake: { x: number; z: number; r: number } | undefined;
+    if (isMazury) {
+      const lakeX = centerX - 18;
+      const lakeZ = centerZ + 8;
+      let minRoadDist = Infinity;
+      for (let j = 0; j < spline.samples.length; j += 2) {
+        const sj = spline.samples[j];
+        const d = Math.hypot(lakeX - sj.x, lakeZ - sj.z);
+        if (d < minRoadDist) minRoadDist = d;
+      }
+      const lakeR = Math.max(42, Math.min(86, minRoadDist - spline.halfWidth - 18));
+      mazuryLake = { x: lakeX, z: lakeZ, r: lakeR + 9 };
+      mountainFootprints.push({ x: lakeX, z: lakeZ, r: lakeR + 12 });
+    }
+    const fitsMountain = (px: number, pz: number, r: number): boolean => {
+      for (let j = 0; j < spline.samples.length; j += 4) {
+        const sj = spline.samples[j];
+        if ((px - sj.x) ** 2 + (pz - sj.z) ** 2 < (spline.halfWidth + Math.max(8, r)) ** 2) {
+          return false;
+        }
+      }
       for (const fp of mountainFootprints) {
-        if ((px - fp.x) ** 2 + (pz - fp.z) ** 2 < (fp.r + r) ** 2) return false;
+        if ((px - fp.x) ** 2 + (pz - fp.z) ** 2 < (fp.r + r) ** 2) {
+          return false;
+        }
       }
       return true;
     };
-    let placed = 0;
-    for (let i = 0; i < treeCount * 3 && placed < treeCount; i++) {
-      const s = spline.samples[(i * 5) % spline.samples.length];
-      const side = i % 2 === 0 ? 1 : -1;
-      const offset = spline.halfWidth + 13 + ((i * 19) % 58);
-      const tx = s.x + s.rx * side * offset;
-      const tz = s.z + s.rz * side * offset;
 
-      let tooClose = false;
-      for (let j = 0; j < spline.samples.length; j += 3) {
-        const sj = spline.samples[j];
-        const dx = tx - sj.x;
-        const dz = tz - sj.z;
-        if (dx * dx + dz * dz < (spline.halfWidth + 10) * (spline.halfWidth + 10)) {
-          tooClose = true;
-          break;
-        }
-      }
-      if (tooClose || !fitsMountain(tx, tz, 3.2)) continue;
-      mountainFootprints.push({ x: tx, z: tz, r: 3.2 });
-
-      const scale = 0.85 + ((i * 13) % 6) * 0.14;
-      const baseGroundY = sampleTerrainY(spline, tx, tz, track.theme) - 0.55;
-      dummy.position.set(tx, baseGroundY + 1.5 * scale, tz);
-      dummy.rotation.set(0, i * 0.7, 0);
-      dummy.scale.set(scale, scale, scale);
-      dummy.updateMatrix();
-      trunks.setMatrixAt(placed, dummy.matrix);
-
-      dummy.position.set(tx, baseGroundY + 5.2 * scale, tz);
-      dummy.updateMatrix();
-      crownsLow.setMatrixAt(placed, dummy.matrix);
-
-      dummy.position.set(tx, baseGroundY + 8.6 * scale, tz);
-      dummy.updateMatrix();
-      crownsTop.setMatrixAt(placed, dummy.matrix);
-
-      if (isBieszczady) {
-        // Golden autumn foliage mix (ochre, copper, deep pine)
-        const palette = [0.06, 0.09, 0.12, 0.30];
-        color.setHSL(palette[placed % palette.length], 0.58, 0.24 + (placed % 4) * 0.055);
-      } else if (isMazury) {
-        color.setHSL(0.31 + (placed % 4) * 0.025, 0.48, 0.2 + (placed % 4) * 0.045);
-      } else {
-        color.setHSL(isTatry ? 0.36 : 0.32, 0.44, 0.16 + (placed % 4) * 0.04);
-      }
-      crownsLow.setColorAt(placed, color);
-      crownsTop.setColorAt(placed, color);
-      placed++;
+    // Detailed mixed forests: 3-tier conifers + broadleaf deciduous clusters!
+    if (isBieszczady) {
+      addRoadsideTrees(group, spline, track.theme, 420, 14, 0.05, 0.14, 0.26, 0.56);
+    } else if (isMazury) {
+      addRoadsideTrees(group, spline, track.theme, 440, 14, 0.27, 0.09, 0.21, 0.48, mazuryLake);
+    } else if (isTatry) {
+      addRoadsideTrees(group, spline, track.theme, 400, 14, 0.34, 0.05, 0.17, 0.15);
+    } else {
+      addRoadsideTrees(group, spline, track.theme, 420, 14, 0.28, 0.08, 0.19, 0.36);
     }
-    trunks.count = placed;
-    crownsLow.count = placed;
-    crownsTop.count = placed;
-    trunks.castShadow = true;
-    crownsLow.castShadow = true;
-    crownsTop.castShadow = true;
-    trunks.computeBoundingSphere();
-    crownsLow.computeBoundingSphere();
-    crownsTop.computeBoundingSphere();
-    group.add(trunks, crownsLow, crownsTop);
+
+    // Lush 3D grass tufts & leafy shrubs along roadsides, meadows & slopes!
+    addDetailedGrassAndShrubs(
+      group,
+      spline,
+      track.theme,
+      isMazury || isBieszczady ? 2200 : 1850,
+      180,
+      undefined,
+      mazuryLake,
+    );
 
     // Granite Rock Outcrops / Alpine Boulders grounded strictly to terrain height
-    const rockCount = 46;
-    const rockGeo = new THREE.DodecahedronGeometry(1.0, 0);
-    const rockMat = new THREE.MeshStandardMaterial({ color: isTatry ? 0x64748b : 0x57534e, roughness: 0.92 });
+    const rockCount = 62;
+    const rockGeo = new THREE.DodecahedronGeometry(1.0, 1);
+    const rockMat = new THREE.MeshStandardMaterial({ color: isTatry ? 0x64748b : 0x5f5a52, roughness: 0.94 });
     const rocks = new THREE.InstancedMesh(rockGeo, rockMat, rockCount);
     let rPlaced = 0;
-    for (let i = 0; i < rockCount * 2 && rPlaced < rockCount; i++) {
+    for (let i = 0; i < rockCount * 3 && rPlaced < rockCount; i++) {
       const s = spline.samples[(i * 9) % spline.samples.length];
       const side = i % 2 === 0 ? 1 : -1;
-      const offset = spline.halfWidth + 9 + ((i * 11) % 24);
+      const offset = spline.halfWidth + 10 + ((i * 11) % 34);
       const rx = s.x + s.rx * side * offset;
       const rz = s.z + s.rz * side * offset;
-      let near = false;
-      for (let j = 0; j < spline.samples.length; j += 4) {
-        const sj = spline.samples[j];
-        if ((rx - sj.x) ** 2 + (rz - sj.z) ** 2 < (spline.halfWidth + 6.5) ** 2) {
-          near = true;
-          break;
-        }
-      }
-      if (near || !fitsMountain(rx, rz, 4.0)) continue;
-      mountainFootprints.push({ x: rx, z: rz, r: 4.0 });
-      const scXZ = 2.2 + (i % 4) * 1.4;
-      const scY = 1.6 + (i % 3) * 1.2;
+      const scXZ = 2.0 + (i % 4) * 1.3;
+      if (!fitsMountain(rx, rz, scXZ + 2.5)) continue;
+      mountainFootprints.push({ x: rx, z: rz, r: scXZ + 1.5 });
+      const scY = 1.4 + (i % 3) * 1.1;
       const ry = sampleTerrainY(spline, rx, rz, track.theme);
-      dummy.position.set(rx, ry + scY * 0.25 - 0.35, rz);
+      dummy.position.set(rx, ry + scY * 0.2 - 0.35, rz);
       dummy.rotation.set(i * 0.3, i * 0.8, 0);
       dummy.scale.set(scXZ, scY, scXZ * 0.8);
       dummy.updateMatrix();
@@ -1563,51 +1885,144 @@ export function buildTrackEnvironment(
     rocks.computeBoundingSphere();
     group.add(rocks);
 
-    // Mazury scenic blue lake inside the loop + wooden fishing dock + sailboats!
-    if (isMazury) {
-      const lakeMat = new THREE.MeshStandardMaterial({
-        map: textures.waterMap,
-        color: 0x7dd3fc,
-        roughness: 0.16,
-        metalness: 0.32,
+    // Mazury scenic animated lake with ripple bump map, shallow turquoise shelf, shoreline foam, reeds & sailboats!
+    if (isMazury && mazuryLake) {
+      const lakeX = mazuryLake.x;
+      const lakeZ = mazuryLake.z;
+      const lakeR = mazuryLake.r - 9;
+      const lakeMap = textures.waterMap.clone();
+      lakeMap.wrapS = THREE.RepeatWrapping;
+      lakeMap.wrapT = THREE.RepeatWrapping;
+      lakeMap.repeat.set(5, 5);
+      lakeMap.needsUpdate = true;
+      const lakeBump = textures.waterBumpMap.clone();
+      lakeBump.wrapS = THREE.RepeatWrapping;
+      lakeBump.wrapT = THREE.RepeatWrapping;
+      lakeBump.repeat.set(7, 7);
+      lakeBump.needsUpdate = true;
+
+      // Sandy lakebed rim + shallow turquoise water ring + animated deep center
+      const shoreSand = new THREE.Mesh(
+        new THREE.CircleGeometry(lakeR + 8.5, 48),
+        new THREE.MeshStandardMaterial({ map: textures.terrainSandMap, color: 0xdec899, roughness: 0.94 }),
+      );
+      shoreSand.rotation.x = -Math.PI / 2;
+      shoreSand.position.set(lakeX, -0.34, lakeZ);
+      group.add(shoreSand);
+
+      const shallowRing = new THREE.Mesh(
+        new THREE.CircleGeometry(lakeR + 3.5, 48),
+        new THREE.MeshBasicMaterial({ color: 0x22d3ee, transparent: true, opacity: 0.36, depthWrite: false }),
+      );
+      shallowRing.rotation.x = -Math.PI / 2;
+      shallowRing.position.set(lakeX, -0.24, lakeZ);
+      group.add(shallowRing);
+
+      const lakeFoamMat = new THREE.MeshBasicMaterial({
+        color: 0xf0f9ff,
+        transparent: true,
+        opacity: 0.56,
+        side: THREE.DoubleSide,
+        depthWrite: false,
       });
-      const lakeDisc = new THREE.Mesh(new THREE.CircleGeometry(105, 32), lakeMat);
+      const lakeFoamRing = new THREE.Mesh(new THREE.RingGeometry(lakeR - 0.5, lakeR + 3.8, 56), lakeFoamMat);
+      lakeFoamRing.rotation.x = -Math.PI / 2;
+      lakeFoamRing.position.set(lakeX, -0.14, lakeZ);
+      group.add(lakeFoamRing);
+
+      const lakeMat = new THREE.MeshStandardMaterial({
+        map: lakeMap,
+        bumpMap: lakeBump,
+        bumpScale: 0.22,
+        color: 0xbae6fd,
+        roughness: 0.12,
+        metalness: 0.38,
+      });
+      const lakeDisc = new THREE.Mesh(new THREE.CircleGeometry(lakeR, 48), lakeMat);
       lakeDisc.rotation.x = -Math.PI / 2;
-      lakeDisc.position.set(centerX - 18, -0.15, centerZ + 8);
+      lakeDisc.position.set(lakeX, -0.16, lakeZ);
+      lakeDisc.receiveShadow = true;
       group.add(lakeDisc);
 
+      // Lakeside reeds / cattails around the shore (strictly clear of the road!)
+      const reedCount = 180;
+      const reedGeo = new THREE.CylinderGeometry(0.06, 0.12, 2.3, 5);
+      const reedMat = new THREE.MeshStandardMaterial({ color: 0x4d7c0f, roughness: 0.9 });
+      const reeds = new THREE.InstancedMesh(reedGeo, reedMat, reedCount);
+      let reedPlaced = 0;
+      for (let r = 0; r < reedCount; r++) {
+        const ang = (r / reedCount) * Math.PI * 2 + Math.sin(r * 3.1) * 0.08;
+        const rr = lakeR + 0.8 + (r % 5) * 1.1;
+        const rx = lakeX + Math.cos(ang) * rr;
+        const rz = lakeZ + Math.sin(ang) * rr;
+        let nearRoad = false;
+        for (let j = 0; j < spline.samples.length; j += 3) {
+          const sj = spline.samples[j];
+          if ((rx - sj.x) ** 2 + (rz - sj.z) ** 2 < (spline.halfWidth + 9) ** 2) {
+            nearRoad = true;
+            break;
+          }
+        }
+        if (nearRoad) continue;
+        dummy.position.set(rx, 0.6 + (r % 3) * 0.16, rz);
+        dummy.rotation.set((r % 3 - 1) * 0.12, r * 0.9, (r % 2 - 0.5) * 0.12);
+        dummy.scale.set(1, 0.78 + (r % 4) * 0.15, 1);
+        dummy.updateMatrix();
+        reeds.setMatrixAt(reedPlaced++, dummy.matrix);
+      }
+      reeds.count = reedPlaced;
+      reeds.computeBoundingSphere();
+      if (reedPlaced > 0) group.add(reeds);
+
       const dockMat = new THREE.MeshStandardMaterial({ color: 0x7c5c3e, roughness: 0.88 });
-      const dock = new THREE.Mesh(new THREE.BoxGeometry(22, 0.5, 4.4), dockMat);
-      dock.position.set(centerX + 54, 0.45, centerZ + 8);
+      const dockX = lakeX + lakeR - 6;
+      const dockZ = lakeZ;
+      const dock = new THREE.Mesh(new THREE.BoxGeometry(18, 0.55, 4.4), dockMat);
+      dock.position.set(dockX, 0.42, dockZ);
       group.add(dock);
+      for (let px = -6; px <= 6; px += 6) {
+        for (const pz of [-1.7, 1.7]) {
+          const piling = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.26, 2.4, 6), dockMat);
+          piling.position.set(dockX + px, -0.35, dockZ + pz);
+          group.add(piling);
+        }
+      }
 
       const boatHull = new THREE.InstancedMesh(
-        new THREE.BoxGeometry(6.5, 1.3, 2.3),
+        new THREE.BoxGeometry(6.8, 1.35, 2.4),
         new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.35 }),
-        6,
+        5,
       );
       const boatSail = new THREE.InstancedMesh(
-        new THREE.ConeGeometry(2.3, 8.2, 3),
-        new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.5 }),
-        6,
+        new THREE.ConeGeometry(2.4, 8.6, 3),
+        new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.48 }),
+        5,
       );
-      for (let b = 0; b < 6; b++) {
-        const ang = (b / 6) * Math.PI * 2 + 0.35;
-        const rr = 34 + (b % 3) * 18;
-        const bx = centerX - 18 + Math.cos(ang) * rr;
-        const bz = centerZ + 8 + Math.sin(ang) * rr;
+      for (let b = 0; b < 5; b++) {
+        const ang = (b / 5) * Math.PI * 2 + 0.35;
+        const rr = Math.max(12, lakeR * (0.34 + (b % 3) * 0.15));
+        const bx = lakeX + Math.cos(ang) * rr;
+        const bz = lakeZ + Math.sin(ang) * rr;
         dummy.position.set(bx, 0.5, bz);
         dummy.rotation.set(0, ang + 0.8, 0);
         dummy.scale.set(1, 1, 1);
         dummy.updateMatrix();
         boatHull.setMatrixAt(b, dummy.matrix);
-        dummy.position.set(bx, 5.1, bz);
+        dummy.position.set(bx, 5.2, bz);
         dummy.updateMatrix();
         boatSail.setMatrixAt(b, dummy.matrix);
       }
       boatHull.computeBoundingSphere();
       boatSail.computeBoundingSphere();
       group.add(boatHull, boatSail);
+
+      group.userData.animatedWater = {
+        map: lakeMap,
+        bumpMap: lakeBump,
+        foamMat: lakeFoamMat,
+        speedX: 0.015,
+        speedY: 0.009,
+      };
     }
 
     // Alpine Wooden Mountain Chalets ("Schronisko") grounded with deep stone foundations & glowing windows
@@ -1667,41 +2082,64 @@ export function buildTrackEnvironment(
         peakCount,
       );
     }
+    let peaksPlaced = 0;
     for (let p = 0; p < peakCount; p++) {
       const ang = (p / peakCount) * Math.PI * 2;
-      const dist = span * 0.65 + (p % 3) * 60;
+      let dist = span * 0.72 + (p % 3) * 65;
+      let px = centerX + Math.cos(ang) * dist;
+      let pz = centerZ + Math.sin(ang) * dist;
+      // Ensure distant mountain peaks never encroach on crescent-shaped or outer road segments
+      for (let attempt = 0; attempt < 5; attempt++) {
+        let tooClose = false;
+        for (let j = 0; j < spline.samples.length; j += 4) {
+          const sj = spline.samples[j];
+          if ((px - sj.x) ** 2 + (pz - sj.z) ** 2 < (spline.halfWidth + 135) ** 2) {
+            tooClose = true;
+            break;
+          }
+        }
+        if (!tooClose) break;
+        dist += 75;
+        px = centerX + Math.cos(ang) * dist;
+        pz = centerZ + Math.sin(ang) * dist;
+      }
       const pScale = 0.85 + (p % 4) * 0.28;
-      const px = centerX + Math.cos(ang) * dist;
-      const pz = centerZ + Math.sin(ang) * dist;
       const peakH = isTatry ? 155 : 98;
       dummy.position.set(px, (peakH * 0.36) * pScale - 18, pz);
       dummy.rotation.set(0, p * 0.9, 0);
       dummy.scale.set(pScale, pScale, pScale);
       dummy.updateMatrix();
-      peaks.setMatrixAt(p, dummy.matrix);
+      peaks.setMatrixAt(peaksPlaced, dummy.matrix);
       if (snowCaps) {
         dummy.position.set(px, (peakH * 0.66) * pScale - 16, pz);
         dummy.updateMatrix();
-        snowCaps.setMatrixAt(p, dummy.matrix);
+        snowCaps.setMatrixAt(peaksPlaced, dummy.matrix);
       }
+      peaksPlaced++;
     }
+    peaks.count = peaksPlaced;
     peaks.computeBoundingSphere();
     group.add(peaks);
     if (snowCaps) {
+      snowCaps.count = peaksPlaced;
       snowCaps.computeBoundingSphere();
       group.add(snowCaps);
     }
   } else if (track.theme === 'coastal_hel') {
     // Wind turbines + red/white Baltic lighthouse + sailboats on sea + coastal pines + harbor pier
     const poleMat = new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.45 });
-    const pineGeo = new THREE.ConeGeometry(2.2, 6.2, 7);
-    const pineTrunkGeo = new THREE.CylinderGeometry(0.24, 0.34, 2.6, 6);
-    const pineMat = new THREE.MeshStandardMaterial({ color: 0x22543d, roughness: 0.85 });
+    const pineB1Geo = new THREE.ConeGeometry(2.5, 4.4, 7);
+    const pineB2Geo = new THREE.ConeGeometry(1.8, 4.0, 7);
+    const pineB3Geo = new THREE.ConeGeometry(1.2, 3.2, 7);
+    const pineTrunkGeo = new THREE.CylinderGeometry(0.24, 0.38, 3.0, 6);
+    const pineMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.86 });
     const pineTrunkMat = new THREE.MeshStandardMaterial({ color: 0x5c3d28, roughness: 0.92 });
-    const pines = new THREE.InstancedMesh(pineGeo, pineMat, 165);
-    const pineTrunks = new THREE.InstancedMesh(pineTrunkGeo, pineTrunkMat, 165);
+    const pines1 = new THREE.InstancedMesh(pineB1Geo, pineMat, 180);
+    const pines2 = new THREE.InstancedMesh(pineB2Geo, pineMat, 180);
+    const pines3 = new THREE.InstancedMesh(pineB3Geo, pineMat, 180);
+    const pineTrunks = new THREE.InstancedMesh(pineTrunkGeo, pineTrunkMat, 180);
     let pIdx = 0;
-    for (let i = 0; i < 360 && pIdx < 165; i++) {
+    for (let i = 0; i < 400 && pIdx < 180; i++) {
       const s = spline.samples[(i * 3) % spline.samples.length];
       const side = i % 2 === 0 ? 1 : -1;
       const offset = spline.halfWidth + 7.5 + ((i * 7) % 10.5);
@@ -1716,25 +2154,43 @@ export function buildTrackEnvironment(
         }
       }
       if (tooClose) continue;
-      const sc = 0.75 + (i % 4) * 0.16;
+      const sc = 0.72 + (i % 4) * 0.16;
       const sandY = s.y - 0.34;
-      dummy.position.set(tx, sandY + 1.0 * sc, tz);
+      dummy.position.set(tx, sandY + 1.3 * sc, tz);
       dummy.rotation.set(0, i, 0);
       dummy.scale.set(sc, sc, sc);
       dummy.updateMatrix();
       pineTrunks.setMatrixAt(pIdx, dummy.matrix);
-
-      dummy.position.set(tx, sandY + 4.4 * sc, tz);
+      dummy.position.set(tx, sandY + 3.8 * sc, tz);
       dummy.updateMatrix();
-      pines.setMatrixAt(pIdx++, dummy.matrix);
+      pines1.setMatrixAt(pIdx, dummy.matrix);
+      dummy.position.set(tx, sandY + 6.0 * sc, tz);
+      dummy.updateMatrix();
+      pines2.setMatrixAt(pIdx, dummy.matrix);
+      dummy.position.set(tx, sandY + 7.9 * sc, tz);
+      dummy.updateMatrix();
+      pines3.setMatrixAt(pIdx, dummy.matrix);
+      color.setHSL(0.35 + (pIdx % 4) * 0.02, 0.42, 0.19 + (pIdx % 4) * 0.03);
+      pines1.setColorAt(pIdx, color);
+      color.offsetHSL(0, 0.02, 0.03);
+      pines2.setColorAt(pIdx, color);
+      color.offsetHSL(0, 0.03, 0.05);
+      pines3.setColorAt(pIdx, color);
+      pIdx++;
     }
-    pines.count = pIdx;
+    pines1.count = pIdx;
+    pines2.count = pIdx;
+    pines3.count = pIdx;
     pineTrunks.count = pIdx;
-    pines.castShadow = true;
+    pines1.castShadow = true;
+    pines2.castShadow = true;
+    pines3.castShadow = true;
     pineTrunks.castShadow = true;
-    pines.computeBoundingSphere();
+    pines1.computeBoundingSphere();
+    pines2.computeBoundingSphere();
+    pines3.computeBoundingSphere();
     pineTrunks.computeBoundingSphere();
-    group.add(pineTrunks, pines);
+    group.add(pineTrunks, pines1, pines2, pines3);
 
     // 14 Baltic Sailboats dotted across the lagoon water
     const hullMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.4 });
@@ -2012,9 +2468,11 @@ export function buildTrackEnvironment(
     group.add(spodekBase, spodekDome, spodekRim);
     // Urban boulevard trees around Katowice night circuit
     addRoadsideTrees(group, spline, track.theme, 120, 14, 0.34, 0.06, 0.14);
+    addDetailedGrassAndShrubs(group, spline, track.theme, 360, 36);
   } else if (track.theme === 'silesia_gp') {
     // Modern Grand Prix circuit: grandstands, paddock garages, pit wall & lush forest trees!
     addRoadsideTrees(group, spline, track.theme, 260, 14, 0.29, 0.08, 0.22);
+    addDetailedGrassAndShrubs(group, spline, track.theme, 1500, 130);
 
     const standMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.65, metalness: 0.3 });
     const roofMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.4, metalness: 0.45 });
@@ -2057,6 +2515,7 @@ export function buildTrackEnvironment(
     towerGrp.add(tBase, tGlass, tCap);
     group.add(towerGrp);
   } else if (track.theme === 'nowa_huta' || track.theme === 'highway_a4') {
+    addDetailedGrassAndShrubs(group, spline, track.theme, track.theme === 'highway_a4' ? 880 : 480, 48);
     const bldgMat = new THREE.MeshStandardMaterial({
       map: textures.concreteWallMap,
       color: 0xffffff,
@@ -2431,19 +2890,21 @@ export function buildTrackEnvironment(
 
     group.add(houseGrp);
 
-    // Rich ring of trees surrounding the entire parking lot & house yard (kept safely outside the fence!)
-    const treeCount = 190;
-    const tTrunkGeo = new THREE.CylinderGeometry(0.28, 0.44, 3.6, 6);
-    const tCrownLowGeo = new THREE.ConeGeometry(3.0, 8.2, 7);
-    const tCrownTopGeo = new THREE.ConeGeometry(2.2, 6.8, 7);
-    const tTrunkMat = new THREE.MeshStandardMaterial({ color: 0x4b3621, roughness: 0.92 });
+    // Rich ring of 3-tier conifers & broadleaf trees + 3D grass tufts around the parking lot & house yard
+    const treeCount = 210;
+    const tTrunkGeo = new THREE.CylinderGeometry(0.28, 0.46, 4.4, 7);
+    const tBough1Geo = new THREE.ConeGeometry(3.2, 5.6, 8);
+    const tBough2Geo = new THREE.ConeGeometry(2.4, 5.0, 8);
+    const tBough3Geo = new THREE.ConeGeometry(1.6, 4.2, 7);
+    const tTrunkMat = new THREE.MeshStandardMaterial({ color: 0x4b331f, roughness: 0.94 });
     const tCrownMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.85 });
     const tTrunks = new THREE.InstancedMesh(tTrunkGeo, tTrunkMat, treeCount);
-    const tLow = new THREE.InstancedMesh(tCrownLowGeo, tCrownMat, treeCount);
-    const tTop = new THREE.InstancedMesh(tCrownTopGeo, tCrownMat, treeCount);
+    const tB1 = new THREE.InstancedMesh(tBough1Geo, tCrownMat, treeCount);
+    const tB2 = new THREE.InstancedMesh(tBough2Geo, tCrownMat, treeCount);
+    const tB3 = new THREE.InstancedMesh(tBough3Geo, tCrownMat, treeCount);
     let tp = 0;
-    for (let i = 0; i < 420 && tp < treeCount; i++) {
-      const ang = (i / 190) * Math.PI * 2 + (i % 5) * 0.08;
+    for (let i = 0; i < 460 && tp < treeCount; i++) {
+      const ang = (i / treeCount) * Math.PI * 2 + (i % 5) * 0.08;
       const distX = (lotW * 0.5) + 26 + ((i * 29) % 140);
       const distZ = (lotD * 0.5) + 28 + ((i * 37) % 120);
       const tx = lotCX + Math.cos(ang) * distX;
@@ -2451,34 +2912,46 @@ export function buildTrackEnvironment(
       // Keep driveway & house footprint clean (house sits beside East edge facing the lot)
       if (tx > lotMaxX - 2 && tx < houseX + 36 && tz > houseZ - 58 && tz < houseZ + 58) continue;
       if (tx > lotMinX - 10 && tx < lotMaxX + 10 && tz > lotMinZ - 10 && tz < lotMaxZ + 10) continue;
-      const sc = 0.85 + (i % 6) * 0.16;
-      const gy = sampleTerrainY(spline, tx, tz, track.theme) - 0.5;
-      dummy.position.set(tx, gy + 1.6 * sc, tz);
+      const sc = 0.88 + (i % 6) * 0.16;
+      const gy = sampleTerrainY(spline, tx, tz, track.theme) - 0.55;
+      dummy.position.set(tx, gy + 2.0 * sc, tz);
       dummy.rotation.set(0, i * 0.7, 0);
       dummy.scale.set(sc, sc, sc);
       dummy.updateMatrix();
       tTrunks.setMatrixAt(tp, dummy.matrix);
-      dummy.position.set(tx, gy + 5.6 * sc, tz);
+      dummy.position.set(tx, gy + 5.1 * sc, tz);
       dummy.updateMatrix();
-      tLow.setMatrixAt(tp, dummy.matrix);
-      dummy.position.set(tx, gy + 9.4 * sc, tz);
+      tB1.setMatrixAt(tp, dummy.matrix);
+      dummy.position.set(tx, gy + 7.9 * sc, tz);
       dummy.updateMatrix();
-      tTop.setMatrixAt(tp, dummy.matrix);
-      color.setHSL(0.28 + (tp % 4) * 0.03, 0.45, 0.18 + (tp % 5) * 0.035);
-      tLow.setColorAt(tp, color);
-      tTop.setColorAt(tp, color);
+      tB2.setMatrixAt(tp, dummy.matrix);
+      dummy.position.set(tx, gy + 10.4 * sc, tz);
+      dummy.updateMatrix();
+      tB3.setMatrixAt(tp, dummy.matrix);
+      color.setHSL(0.28 + (tp % 4) * 0.03, 0.46, 0.17 + (tp % 5) * 0.032);
+      tB1.setColorAt(tp, color);
+      color.offsetHSL(0, 0.02, 0.035);
+      tB2.setColorAt(tp, color);
+      color.offsetHSL(0, 0.03, 0.055);
+      tB3.setColorAt(tp, color);
       tp++;
     }
     tTrunks.count = tp;
-    tLow.count = tp;
-    tTop.count = tp;
+    tB1.count = tp;
+    tB2.count = tp;
+    tB3.count = tp;
     tTrunks.castShadow = true;
-    tLow.castShadow = true;
-    tTop.castShadow = true;
+    tB1.castShadow = true;
+    tB2.castShadow = true;
+    tB3.castShadow = true;
     tTrunks.computeBoundingSphere();
-    tLow.computeBoundingSphere();
-    tTop.computeBoundingSphere();
-    group.add(tTrunks, tLow, tTop);
+    tB1.computeBoundingSphere();
+    tB2.computeBoundingSphere();
+    tB3.computeBoundingSphere();
+    group.add(tTrunks, tB1, tB2, tB3);
+
+    // Lush 3D grass tufts & bushes around the lot perimeter and house lawn (zero inside asphalt!)
+    addDetailedGrassAndShrubs(group, spline, track.theme, 1100, 120, PARKING_BESTIA_LOT_BOUNDS);
   } else if (track.theme === 'parking_bestia' || track.theme === 'parking_galeria') {
     // Shopping Hall / Market Facade + Tall Floodlight Masts + Parked Spectator Cars!
     const hallColor = track.theme === 'parking_bestia' ? 0x334155 : 0x263244;
