@@ -65,28 +65,9 @@ function makeClientId(): string {
   return `drv-${Math.random().toString(36).slice(2, 10)}-${Date.now().toString(36)}`;
 }
 
-// Public client-side Supabase project config (publishable key only — never a service_role/secret key).
-// Overridden automatically whenever VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY are set (e.g. on Vercel).
-const PUBLIC_SUPABASE_URL = 'https://jbqvmbeysjcbywhzcsof.supabase.co';
-const PUBLIC_SUPABASE_PUBLISHABLE_KEY = 'sb_publishable_2kNpZCDYkoBGh3140RNemQ_4V9jQdn2';
-
-function readSupabaseConfig(): { url: string; key: string } | null {
-  let rawUrl = '';
-  let rawKey = '';
-  try {
-    const metaEnv = import.meta.env;
-    if (metaEnv) {
-      rawUrl = String(metaEnv.VITE_SUPABASE_URL ?? '');
-      rawKey = String(metaEnv.VITE_SUPABASE_ANON_KEY ?? metaEnv.VITE_SUPABASE_PUBLISHABLE_KEY ?? '');
-    }
-  } catch {
-    // Running outside Vite (e.g. Node unit tests)
-  }
-  const url = normalizeSupabaseUrl(rawUrl || PUBLIC_SUPABASE_URL);
-  const key = (rawKey || PUBLIC_SUPABASE_PUBLISHABLE_KEY).trim();
-  if (!url || !key) return null;
-  return { url, key };
-}
+// Public client-side Supabase project config (publishable browser key only — never a secret key).
+const SUPABASE_URL = normalizeSupabaseUrl('https://jbqvmbeysjcbywhzcsof.supabase.co');
+const SUPABASE_PUBLISHABLE_KEY = 'sb_publishable_2kNpZCDYkoBGh3140RNemQ_4V9jQdn2';
 
 /**
  * Browser-only Supabase Realtime multiplayer client (Broadcast + Presence).
@@ -144,18 +125,9 @@ export class MultiplayerClient {
     }
   }
 
-  private ensureClient(): SupabaseClient | null {
+  private ensureClient(): SupabaseClient {
     if (this.supabase) return this.supabase;
-    const cfg = readSupabaseConfig();
-    if (!cfg) {
-      this.setStatus('error');
-      this.emit({
-        type: 'room:error',
-        message: 'Brak konfiguracji Supabase (VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY).',
-      });
-      return null;
-    }
-    this.supabase = createClient(cfg.url, cfg.key, {
+    this.supabase = createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, {
       realtime: {
         params: {
           eventsPerSecond: 30,
