@@ -65,12 +65,25 @@ function makeClientId(): string {
   return `drv-${Math.random().toString(36).slice(2, 10)}-${Date.now().toString(36)}`;
 }
 
+// Public client-side Supabase project config (publishable key only — never a service_role/secret key).
+// Overridden automatically whenever VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY are set (e.g. on Vercel).
+const PUBLIC_SUPABASE_URL = 'https://jbqvmbeysjcbywhzcsof.supabase.co';
+const PUBLIC_SUPABASE_PUBLISHABLE_KEY = 'sb_publishable_2kNpZCDYkoBGh3140RNemQ_4V9jQdn2';
+
 function readSupabaseConfig(): { url: string; key: string } | null {
-  const env = (import.meta as unknown as { env?: Record<string, string | undefined> }).env ?? {};
-  const rawUrl = env.VITE_SUPABASE_URL ?? '';
-  const rawKey = env.VITE_SUPABASE_ANON_KEY ?? '';
-  const url = normalizeSupabaseUrl(rawUrl);
-  const key = rawKey.trim();
+  let rawUrl = '';
+  let rawKey = '';
+  try {
+    const metaEnv = import.meta.env;
+    if (metaEnv) {
+      rawUrl = String(metaEnv.VITE_SUPABASE_URL ?? '');
+      rawKey = String(metaEnv.VITE_SUPABASE_ANON_KEY ?? metaEnv.VITE_SUPABASE_PUBLISHABLE_KEY ?? '');
+    }
+  } catch {
+    // Running outside Vite (e.g. Node unit tests)
+  }
+  const url = normalizeSupabaseUrl(rawUrl || PUBLIC_SUPABASE_URL);
+  const key = (rawKey || PUBLIC_SUPABASE_PUBLISHABLE_KEY).trim();
   if (!url || !key) return null;
   return { url, key };
 }
