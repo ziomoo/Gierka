@@ -17,6 +17,7 @@ import {
   checkObstaclesProximity,
   findClosestOnTrack,
   getUpcomingTurnWarning,
+  PARKING_BESTIA_LOT_BOUNDS,
   resolveContinuousBarrierSegmentCheck,
   TrackSpline,
 } from './spline';
@@ -1475,6 +1476,55 @@ export function stepVehiclePhysics(
         if (vDotN > 0) {
           state.vx -= trackInfo.sample.rx * sign * vDotN * 1.15;
           state.vz -= trackInfo.sample.rz * sign * vDotN * 1.15;
+        }
+      }
+    } else if (track.id === 'parking_bestia_home') {
+      // Huge open asphalt parking lot: zero inner walls so players can freely rip giant donuts (bączki)!
+      const pad = carHalfW + 0.5;
+      const minX = PARKING_BESTIA_LOT_BOUNDS.minX + pad;
+      const maxX = PARKING_BESTIA_LOT_BOUNDS.maxX - pad;
+      const minZ = PARKING_BESTIA_LOT_BOUNDS.minZ + pad;
+      const maxZ = PARKING_BESTIA_LOT_BOUNDS.maxZ - pad;
+      let hitWall = false;
+      let hitSpeed = 0;
+      if (state.x < minX) {
+        state.x = minX;
+        if (state.vx < 0) {
+          hitSpeed = Math.max(hitSpeed, -state.vx);
+          state.vx = -state.vx * 0.35;
+          hitWall = true;
+        }
+      } else if (state.x > maxX) {
+        state.x = maxX;
+        if (state.vx > 0) {
+          hitSpeed = Math.max(hitSpeed, state.vx);
+          state.vx = -state.vx * 0.35;
+          hitWall = true;
+        }
+      }
+      if (state.z < minZ) {
+        state.z = minZ;
+        if (state.vz < 0) {
+          hitSpeed = Math.max(hitSpeed, -state.vz);
+          state.vz = -state.vz * 0.35;
+          hitWall = true;
+        }
+      } else if (state.z > maxZ) {
+        state.z = maxZ;
+        if (state.vz > 0) {
+          hitSpeed = Math.max(hitSpeed, state.vz);
+          state.vz = -state.vz * 0.35;
+          hitWall = true;
+        }
+      }
+      if (hitWall) {
+        state.vy = 0;
+        state.angularVel *= 0.6;
+        if (hitSpeed > 9 && state.collisionCooldown <= 0) {
+          state.collisionCooldown = 0.4;
+          state.hitFlashTimer = 0.08;
+          state.cameraTrauma = Math.min(1, state.cameraTrauma + 0.5);
+          events.push('crash');
         }
       }
     } else if (trackInfo.absLateral > spline.halfWidth + 2.0) {

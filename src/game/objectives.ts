@@ -34,9 +34,12 @@ export const DECAL_COLOR_SWATCHES = [
 const WIN_CAR_BY_TRACK: Partial<Record<TrackId, CarId>> = {
   pierzchaly_ring: 'kret_13',
   hel_lagoon: 'golf_5_gti',
+  mazury_rally: 'dacia_duster',
   nowa_huta_loop: 'bmw_e39',
   katowice_spodek: 'toyota_supra_mk4',
+  silesia_ring_gp: 'audi_tt',
   autostrada_a4: 'porsche_911_gt3rs',
+  bieszczady_switchbacks: 'wilk_rs',
   tatry_morskie: 'ferrari_sf90',
   nurburgring: 'husar_x',
   zelbet_master: 'barka_6x6',

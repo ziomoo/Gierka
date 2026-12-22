@@ -10,12 +10,14 @@ import {
   getMaxUpgradeLevelForCar,
   getXpPerkUpgradeCost,
   MAX_DIFFICULTY,
+  RACE_TRACK_IDS,
   TIRE_COMPOUND_CATALOG,
   TIRE_COMPOUND_ORDER,
   TRACK_CATALOG,
   TRACK_UNLOCK_LEVELS,
   XP_PERKS,
 } from './catalog';
+import { generateRoomCode, normalizeRoomSlug, normalizeSupabaseUrl } from './multiplayer';
 import { applyStickDeadzone, detectGamepadBrand, getGamepadGlyphs } from './gamepad';
 import { getLapRewardMultiplier, getTrackUnlockLevel, isTrackUnlockedForMode, RACE_LAP_OPTIONS } from './progress';
 import {
@@ -61,7 +63,14 @@ import {
   getAutoPresetForEvent,
   normalizeProgress,
 } from './progress';
-import { buildTrackSpline, checkFourWheelTrackBounds, findClosestOnTrack, resolveContinuousBarrierSegmentCheck } from './spline';
+import {
+  buildTrackSpline,
+  checkFourWheelTrackBounds,
+  findClosestOnTrack,
+  getSurfaceForWheel,
+  PARKING_BESTIA_LOT_BOUNDS,
+  resolveContinuousBarrierSegmentCheck,
+} from './spline';
 
 const emptyInputs: ControlInputs = {
   throttle: 0,
@@ -442,9 +451,9 @@ test('Pure clutch-kicking in RWD initiates drift without handbrake and strict 0.
   assert.ok(state.totalDriftPoints > 0, 'Banked drift points should be saved in totalDriftPoints');
 });
 
-test('All 12 tracks (8 race circuits + 3 drift arenas + Drift Academy) build valid closed splines', () => {
+test('All 15 tracks (11 race circuits + 3 drift arenas + Drift Academy) build valid closed splines', () => {
   const tracks = Object.values(TRACK_CATALOG);
-  assert.equal(tracks.length, 12);
+  assert.equal(tracks.length, 15);
   for (const t of tracks) {
     const sp = buildTrackSpline(t, 12);
     assert.ok(sp.samples.length > 50, `${t.id} should have sufficient spline samples`);
@@ -721,7 +730,7 @@ test('Trackside barriers hold gentle scrapes and shatter under heavy perpendicul
 test('All race tracks support 8 difficulty levels and all 35 vehicles have bespoke gauge themes', () => {
   assert.equal(MAX_DIFFICULTY, 8);
   const raceTracks = Object.values(TRACK_CATALOG).filter((t) => t.eventType === 'race');
-  assert.equal(raceTracks.length, 8);
+  assert.equal(raceTracks.length, 11);
   for (const t of raceTracks) {
     assert.equal(t.difficultyLabels.length, 8, `${t.id} should define 8 difficulty labels`);
   }
@@ -1773,12 +1782,15 @@ test('Tracks unlock every 5 XP levels in Campaign and stay unlocked in Sandbox/T
   const expectedRaceLevels: Array<[keyof typeof TRACK_UNLOCK_LEVELS, number]> = [
     ['pierzchaly_ring', 1],
     ['hel_lagoon', 5],
-    ['nowa_huta_loop', 10],
-    ['katowice_spodek', 15],
-    ['autostrada_a4', 20],
-    ['tatry_morskie', 25],
-    ['nurburgring', 30],
-    ['zelbet_master', 35],
+    ['mazury_rally', 10],
+    ['nowa_huta_loop', 15],
+    ['katowice_spodek', 20],
+    ['silesia_ring_gp', 25],
+    ['autostrada_a4', 30],
+    ['bieszczady_switchbacks', 35],
+    ['tatry_morskie', 40],
+    ['nurburgring', 45],
+    ['zelbet_master', 50],
   ];
   for (const [id, lvl] of expectedRaceLevels) {
     assert.equal(getTrackUnlockLevel(id), lvl, `${id} should unlock at level ${lvl}`);
@@ -2105,5 +2117,62 @@ test('Graphics effect toggles default on, normalize safely, and map to quality p
   assert.equal(high.ambientOcclusionEnabled, true);
   assert.equal(high.bloomEnabled, true);
   assert.equal(high.volumetricLightEnabled, true);
+
+  assert.equal(DEFAULT_GAME_SETTINGS.bloomStrength, 0.14);
+  assert.ok(DEFAULT_GAME_SETTINGS.bloomStrength < 0.38 * 0.5, 'Default bloom must be reduced by more than half vs old 0.38');
+  assert.equal(normalizedMissing.bloomStrength, 0.14);
+  assert.equal(normalizeSettings({ bloomStrength: -0.5 }).bloomStrength, 0);
+  assert.equal(normalizeSettings({ bloomStrength: 2.0 }).bloomStrength, 0.5);
+  assert.equal(normalizeSettings({ bloomStrength: 0.08 }).bloomStrength, 0.08);
 });
 
+test('All 11 race tracks including 3 new tracks build valid distinct splines and zero NaN', () => {
+  assert.equal(RACE_TRACK_IDS.length, 11);
+  assert.ok(RACE_TRACK_IDS.includes('mazury_rally'));
+  assert.ok(RACE_TRACK_IDS.includes('silesia_ring_gp'));
+  assert.ok(RACE_TRACK_IDS.includes('bieszczady_switchbacks'));
+
+  const signatures = new Set<string>();
+  for (const tid of RACE_TRACK_IDS) {
+    const track = TRACK_CATALOG[tid];
+    assert.ok(track, `Track ${tid} missing`);
+    const spline = buildTrackSpline(track);
+    assert.ok(Number.isFinite(spline.totalLength) && spline.totalLength > 600, `${tid} length invalid`);
+    let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+    for (const s of spline.samples) {
+      assert.ok(Number.isFinite(s.x) && Number.isFinite(s.y) && Number.isFinite(s.z));
+      if (s.x < minX) minX = s.x;
+      if (s.x > maxX) maxX = s.x;
+      if (s.z < minZ) minZ = s.z;
+      if (s.z > maxZ) maxZ = s.z;
+    }
+    const aspect = ((maxX - minX) / Math.max(1, maxZ - minZ)).toFixed(2);
+    const lenBucket = Math.round(spline.totalLength / 80);
+    signatures.add(`${aspect}:${lenBucket}`);
+  }
+  assert.ok(signatures.size >= 9, `Race tracks should have diverse layouts, got ${signatures.size} signatures`);
+});
+
+test('parking_bestia_home is a huge open asphalt lot with zero interior obstacles for donuts', () => {
+  const track = TRACK_CATALOG.parking_bestia_home;
+  assert.equal(track.obstacles.length, 0);
+  const spline = buildTrackSpline(track);
+  const lotCX = (PARKING_BESTIA_LOT_BOUNDS.minX + PARKING_BESTIA_LOT_BOUNDS.maxX) * 0.5;
+  const lotCZ = (PARKING_BESTIA_LOT_BOUNDS.minZ + PARKING_BESTIA_LOT_BOUNDS.maxZ) * 0.5;
+  const centerSurf = getSurfaceForWheel(track, spline, lotCX, lotCZ, 0);
+  assert.equal(centerSurf.surface, 'dry_asphalt');
+  assert.equal(centerSurf.offTrackWheel, false);
+});
+
+test('Supabase Realtime URL, room slug, and room code helpers behave cleanly', () => {
+  assert.equal(
+    normalizeSupabaseUrl('https://jbqvmbeysjcbywhzcsof.supabase.co/rest/v1/'),
+    'https://jbqvmbeysjcbywhzcsof.supabase.co',
+  );
+  assert.equal(normalizeSupabaseUrl('https://example.supabase.co///'), 'https://example.supabase.co');
+  assert.equal(normalizeRoomSlug('Wieczór Drift 2026!'), 'wieczor-drift-2026');
+  assert.equal(normalizeRoomSlug('  AB7K9M2Q  '), 'ab7k9m2q');
+  const code = generateRoomCode();
+  assert.equal(code.length, 6);
+  assert.match(code, /^[A-Z0-9]{6}$/);
+});

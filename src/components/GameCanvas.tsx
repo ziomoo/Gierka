@@ -116,8 +116,8 @@ interface GameCanvasProps {
   ) => void;
 }
 
-const SMOKE_POOL_SIZE = 120;
-const SKID_POOL_SIZE = 240;
+const SMOKE_POOL_SIZE = 220;
+const SKID_POOL_SIZE = 260;
 const DEBRIS_POOL_SIZE = 48;
 
 interface SmokeParticle {
@@ -323,11 +323,15 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       ssaoPass.maxDistance = 0.14;
       composer.addPass(ssaoPass);
 
+      const initBloomStrength =
+        typeof progressRef.current.settings.bloomStrength === 'number'
+          ? progressRef.current.settings.bloomStrength
+          : 0.14;
       bloomPass = new UnrealBloomPass(
         new THREE.Vector2(Math.max(1, Math.floor(initW * 0.5)), Math.max(1, Math.floor(initH * 0.5))),
-        0.38,
-        0.34,
-        0.88,
+        initBloomStrength,
+        0.28,
+        1.05,
       );
       composer.addPass(bloomPass);
 
@@ -417,13 +421,17 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     // Smoke pool
     const smokeGeo = new THREE.SphereGeometry(0.42, 8, 6);
     const smokeMat = new THREE.MeshStandardMaterial({
-      color: 0xe2e8f0,
-      roughness: 0.96,
+      color: 0xffffff,
+      roughness: 0.94,
       transparent: true,
-      opacity: 0.44,
+      opacity: 0.48,
       depthWrite: false,
     });
     const smokeMesh = new THREE.InstancedMesh(smokeGeo, smokeMat, SMOKE_POOL_SIZE);
+    const smokeTintColor = new THREE.Color(0xe2e8f0);
+    for (let i = 0; i < SMOKE_POOL_SIZE; i++) {
+      smokeMesh.setColorAt(i, smokeTintColor);
+    }
     smokeMesh.frustumCulled = false;
     scene.add(smokeMesh);
 
@@ -671,16 +679,22 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     window.addEventListener('blur', clearInputs);
     document.addEventListener('visibilitychange', onVisibility);
 
-    const applyGraphicsSettings = (settings: PlayerProgress['settings']) => {
+    const applyGraphicsSettings = (settings: PlayerProgress['settings'], isOnTrack = false) => {
       const quality = settings.graphicsQuality;
       const ibl = settings.iblEnabled !== false;
       const toneMapping = settings.toneMappingEnabled !== false;
       const softShadows = settings.softShadowsEnabled !== false;
       const ao = settings.ambientOcclusionEnabled !== false;
       const bloom = settings.bloomEnabled !== false;
+      const userBloomStrength =
+        typeof settings.bloomStrength === 'number' && Number.isFinite(settings.bloomStrength)
+          ? Math.max(0, Math.min(0.5, settings.bloomStrength))
+          : 0.14;
+      // While driving on tracks, keep bloom strictly subtle at 8% (0.04 of 0.50 max).
+      const bloomStrength = isOnTrack ? 0.04 : userBloomStrength;
       const volumetric = settings.volumetricLightEnabled !== false;
 
-      const nextKey = `${quality}|${ibl ? 1 : 0}|${toneMapping ? 1 : 0}|${softShadows ? 1 : 0}|${ao ? 1 : 0}|${bloom ? 1 : 0}|${volumetric ? 1 : 0}`;
+      const nextKey = `${quality}|${ibl ? 1 : 0}|${toneMapping ? 1 : 0}|${softShadows ? 1 : 0}|${ao ? 1 : 0}|${bloom ? 1 : 0}|${bloomStrength.toFixed(3)}|${isOnTrack ? 1 : 0}|${volumetric ? 1 : 0}`;
       if (nextKey === currentGraphicsKey) return;
       currentGraphicsKey = nextKey;
       currentGraphicsQuality = quality;
@@ -720,14 +734,16 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         ssaoPass.enabled = !isSoftwareGl && ao;
       }
       if (bloomPass) {
-        bloomPass.enabled = !isSoftwareGl && bloom;
+        bloomPass.strength = bloomStrength;
+        bloomPass.enabled = !isSoftwareGl && bloom && bloomStrength > 0.001;
       }
 
       // 6. Volumetric Light Shafts
       if (showcaseVolumetricGroup) showcaseVolumetricGroup.visible = volumetric;
       if (trackVolumetricGroup) trackVolumetricGroup.visible = volumetric;
     };
-    applyGraphicsSettings(progressRef.current.settings);
+    const initialOnTrack = screenRef.current === 'playing' || screenRef.current === 'paused' || screenRef.current === 'gameover';
+    applyGraphicsSettings(progressRef.current.settings, initialOnTrack);
 
     const createTwilightSkyTexture = () => {
       const c = document.createElement('canvas');
@@ -1179,6 +1195,14 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       trackVolumetricMats = [];
       trackVolumetricGroup = null;
       if (worldGroup) {
+        const amb = worldGroup.userData.ambientParticles as
+          | { points: THREE.Points; texture?: THREE.Texture }
+          | undefined;
+        if (amb) {
+          amb.points.geometry?.dispose();
+          (amb.points.material as THREE.Material)?.dispose();
+          amb.texture?.dispose();
+        }
         scene.remove(worldGroup);
         worldGroup.traverse((obj) => {
           if ((obj as THREE.Mesh).isMesh) {
@@ -1302,11 +1326,17 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           ? 0x60a5fa
           : track.isElevatedZelbet
             ? 0xfbbf24
-            : track.theme === 'tatry_alpine' || track.theme === 'coastal_hel'
-              ? 0xe0f2fe
-              : track.theme === 'parking_bestia' || track.theme === 'parking_galeria' || track.theme === 'drift_academy'
-                ? 0x93c5fd
-                : 0xffe6b0;
+            : track.theme === 'bieszczady'
+              ? 0xfde68a
+              : track.theme === 'mazury_lake'
+                ? 0xbae6fd
+                : track.theme === 'silesia_gp'
+                  ? 0xe2e8f0
+                  : track.theme === 'tatry_alpine' || track.theme === 'coastal_hel'
+                    ? 0xe0f2fe
+                    : track.theme === 'parking_bestia' || track.theme === 'parking_galeria' || track.theme === 'drift_academy'
+                      ? 0x93c5fd
+                      : 0xffe6b0;
       const shaftOpacity = track.theme === 'katowice_night' ? 0.08 : 0.062;
       const shaftGeo = new THREE.ConeGeometry(24, 155, 18, 1, true);
       shaftGeo.translate(0, -77.5, 0);
@@ -1781,8 +1811,9 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       const curScreen = screenRef.current;
 
       const progNow = progressRef.current;
+      const isOnTrackNow = curScreen === 'playing' || curScreen === 'paused' || curScreen === 'gameover';
       audio.setVolumes(progNow.muted, progNow.settings);
-      applyGraphicsSettings(progNow.settings);
+      applyGraphicsSettings(progNow.settings, isOnTrackNow);
       volumetricTime += dt;
       if (currentVolumetricEnabled) {
         for (let i = 0; i < showcaseVolumetricMats.length; i++) {
@@ -2296,7 +2327,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
               finished: playerSim.finished,
               finishTimeSec: playerSim.finished ? playerSim.finishTimeSec : null,
             });
-            const lerpT = Math.min(1, dt * 14);
+            const lerpT = 1 - Math.exp(-12 * dt);
+            const nowWallMs = Date.now();
             for (const rp of mpActive.remotePlayers) {
               if (rp.id === mpActive.myPlayerId) continue;
               let rig = mpRemoteRigs.get(rp.id);
@@ -2308,9 +2340,18 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
               }
               const pose = mpActive.remotePosesRef.current[rp.id];
               if (!rig || !pose) continue;
-              rig.root.position.x += (pose.x - rig.root.position.x) * lerpT;
-              rig.root.position.y += (pose.y - rig.root.position.y) * lerpT;
-              rig.root.position.z += (pose.z - rig.root.position.z) * lerpT;
+              // Brief velocity extrapolation for silky-smooth Supabase Broadcast sync
+              const ageSec = pose.sentAtMs ? Math.max(0, Math.min(0.14, (nowWallMs - pose.sentAtMs) / 1000)) : 0;
+              const targetX = pose.x + Math.cos(pose.heading) * pose.speedMs * ageSec;
+              const targetZ = pose.z + Math.sin(pose.heading) * pose.speedMs * ageSec;
+              const distJump = Math.hypot(targetX - rig.root.position.x, targetZ - rig.root.position.z);
+              if (distJump > 32) {
+                rig.root.position.set(targetX, pose.y, targetZ);
+              } else {
+                rig.root.position.x += (targetX - rig.root.position.x) * lerpT;
+                rig.root.position.y += (pose.y - rig.root.position.y) * lerpT;
+                rig.root.position.z += (targetZ - rig.root.position.z) * lerpT;
+              }
               const targetRotY = -pose.heading;
               let dAng = targetRotY - rig.root.rotation.y;
               while (dAng > Math.PI) dAng -= Math.PI * 2;
@@ -2335,30 +2376,51 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             }
           }
 
-          // Smoke & Skidmarks scaled by graphics quality (includes burnout / manual clutch-kick wheelspin!)
+          // Smoke, Water Spray & Skidmarks scaled by graphics quality (includes burnout / wet road spray!)
           const speedKmh = Math.hypot(playerSim.vx, playerSim.vz) * 3.6;
           const isSpinningWheels = (playerSim.wheelSpinRatio ?? 0) > 0.22;
+          const isWetSurface = playerSim.inWater || playerSim.dominantSurface === 'wet_asphalt';
+          const isSprayEmit = isWetSurface && speedKmh > 14 && !playerSim.fallingOff;
           const emitSmoke =
             currentGraphicsQuality !== 'low' &&
-            (playerSim.isDrifting || isSpinningWheels || (inputs.handbrake && speedKmh > 18)) &&
+            (playerSim.isDrifting || isSpinningWheels || isSprayEmit || (inputs.handbrake && speedKmh > 18)) &&
             !playerSim.fallingOff;
           if (emitSmoke) {
-            const p = smokePool[smokeCursor];
-            smokeCursor = (smokeCursor + 1) % SMOKE_POOL_SIZE;
-            p.active = true;
+            const burstCount = isSprayEmit ? 3 : playerSim.isDrifting ? 2 : 1;
             const drivenFront = stats.drivetrain === 'FWD' && isSpinningWheels && !playerSim.isDrifting;
             const axleSign = drivenFront ? 1.2 : -1.3;
-            p.x = playerSim.x + Math.cos(playerSim.heading) * axleSign + (Math.random() - 0.5) * 1.0;
-            p.y = playerSim.y + 0.32;
-            p.z = playerSim.z + Math.sin(playerSim.heading) * axleSign + (Math.random() - 0.5) * 1.0;
-            p.vx = (Math.random() - 0.5) * 1.2;
-            p.vy = 0.85 + Math.random() * 1.05;
-            p.vz = (Math.random() - 0.5) * 1.2;
-            p.age = 0;
-            p.maxAge = 0.55 + Math.random() * 0.35;
-            p.scale = playerSim.inWater ? 0.35 : isSpinningWheels ? 0.62 : 0.55;
+            for (let b = 0; b < burstCount; b++) {
+              const p = smokePool[smokeCursor];
+              const idx = smokeCursor;
+              smokeCursor = (smokeCursor + 1) % SMOKE_POOL_SIZE;
+              p.active = true;
+              const sideSpread = b === 0 ? (Math.random() - 0.5) * 1.15 : (b % 2 === 0 ? -0.95 : 0.95);
+              p.x = playerSim.x + Math.cos(playerSim.heading) * axleSign + sideSpread;
+              p.y = playerSim.y + (isSprayEmit ? 0.22 : 0.32);
+              p.z = playerSim.z + Math.sin(playerSim.heading) * axleSign + (Math.random() - 0.5) * 1.15;
+              p.vx = (Math.random() - 0.5) * (isSprayEmit ? 2.4 : 1.4);
+              p.vy = isSprayEmit ? 1.45 + Math.random() * 1.85 : 0.85 + Math.random() * 1.15;
+              p.vz = (Math.random() - 0.5) * (isSprayEmit ? 2.4 : 1.4);
+              p.age = 0;
+              p.maxAge = isSprayEmit ? 0.42 + Math.random() * 0.28 : 0.62 + Math.random() * 0.42;
+              p.scale = playerSim.inWater ? 0.5 : isSprayEmit ? 0.44 : isSpinningWheels ? 0.72 : 0.64;
 
-            if (!playerSim.inWater) {
+              if (isWetSurface) {
+                smokeTintColor.setHex(playerSim.inWater ? 0xbae6fd : 0xcbd5e1);
+              } else if (
+                playerSim.dominantSurface === 'sand' ||
+                playerSim.dominantSurface === 'gravel' ||
+                playerSim.dominantSurface === 'grass'
+              ) {
+                smokeTintColor.setHex(playerSim.dominantSurface === 'sand' ? 0xf3d8a3 : 0xb5a68f);
+              } else {
+                smokeTintColor.setHex(0xe2e8f0);
+              }
+              smokeMesh.setColorAt(idx, smokeTintColor);
+            }
+            if (smokeMesh.instanceColor) smokeMesh.instanceColor.needsUpdate = true;
+
+            if (!playerSim.inWater && !isSprayEmit) {
               skidEmitAccum += dt;
               if (skidEmitAccum >= (currentGraphicsQuality === 'medium' ? 0.08 : 0.045)) {
                 skidEmitAccum = 0;
@@ -2725,6 +2787,40 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         const lhBeam = worldGroup.userData.lighthouseBeam as THREE.Group | undefined;
         if (lhBeam) {
           lhBeam.rotation.y += dt * 0.38;
+        }
+        const amb = worldGroup.userData.ambientParticles as
+          | {
+              points: THREE.Points;
+              velocities: Float32Array;
+              centerX: number;
+              centerZ: number;
+              halfSpan: number;
+              minY: number;
+              maxY: number;
+            }
+          | undefined;
+        if (amb) {
+          const posAttr = amb.points.geometry.getAttribute('position') as THREE.BufferAttribute;
+          const arr = posAttr.array as Float32Array;
+          const vel = amb.velocities;
+          const cnt = vel.length / 3;
+          const { centerX: cx, centerZ: cz, halfSpan: hs, minY, maxY } = amb;
+          for (let i = 0; i < cnt; i++) {
+            const idx = i * 3;
+            let px = arr[idx] + vel[idx] * dt;
+            let py = arr[idx + 1] + vel[idx + 1] * dt;
+            let pz = arr[idx + 2] + vel[idx + 2] * dt;
+            if (px < cx - hs) px += hs * 2;
+            else if (px > cx + hs) px -= hs * 2;
+            if (pz < cz - hs) pz += hs * 2;
+            else if (pz > cz + hs) pz -= hs * 2;
+            if (py < minY) py = maxY;
+            else if (py > maxY) py = minY;
+            arr[idx] = px;
+            arr[idx + 1] = py;
+            arr[idx + 2] = pz;
+          }
+          posAttr.needsUpdate = true;
         }
       }
 

@@ -1518,13 +1518,14 @@ export default function App() {
           setProgress((p) => ({ ...p, nickname }));
           mpClientRef.current?.updatePlayer({ nickname });
         }}
-        onCreateRoom={(trackId) => {
+        onCreateRoom={(trackId, roomName) => {
           const cid = progress.ownedCars.includes(progress.selectedCar)
             ? progress.selectedCar
             : progress.ownedCars[0] || 'fiat_126p';
           const preset = getAutoPresetForEvent('race');
           const stats = computeCarStats(cid, progress.carBuilds[cid]?.[preset], 'campaign', progress.sandboxGierkowoz, progress);
           mpClientRef.current?.createRoom({
+            roomName,
             nickname: progress.nickname || 'Kierowca',
             carId: cid,
             color: progress.carColors[cid] || CAR_CATALOG[cid].primaryColor,

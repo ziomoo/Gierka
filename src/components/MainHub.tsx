@@ -692,7 +692,7 @@ export const MainHub: React.FC<MainHubProps> = ({
                           <div className="flex items-center justify-between gap-1.5">
                             <div className="flex items-center gap-1 min-w-0">
                               <span className="font-mono-tech text-[10.5px] font-bold shrink-0" style={{ color: unlocked ? accentCol : '#64748b' }}>
-                                0{idx + 1}
+                                {String(idx + 1).padStart(2, '0')}
                               </span>
                               {!unlocked && <Lock className="w-3 h-3 text-[#f59e0b] shrink-0" />}
                               <span className="font-display font-bold text-[13px] leading-tight text-white truncate">{t.name}</span>

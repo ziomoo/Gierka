@@ -20,10 +20,12 @@ import { normalizeProgress } from '../game/progress';
 import { exportEncryptedSaveCode, importEncryptedSaveCode } from '../game/saveTransfer';
 import {
   DEFAULT_GAME_SETTINGS,
+  DEFAULT_BLOOM_STRENGTH,
   DEFAULT_KEY_BINDINGS,
   detectKeyConflicts,
   formatKeyCode,
   getGraphicsPresetPatch,
+  MAX_BLOOM_STRENGTH,
   REBIND_ACTION_LABELS,
   REBIND_ACTION_ORDER,
 } from '../game/settings';
@@ -343,6 +345,64 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 );
               })}
             </div>
+
+            {/* Bloom intensity slider */}
+            {(() => {
+              const bloomOn = settings.bloomEnabled ?? true;
+              const bloomVal = typeof settings.bloomStrength === 'number' ? settings.bloomStrength : DEFAULT_BLOOM_STRENGTH;
+              const bloomPct = Math.round((bloomVal / MAX_BLOOM_STRENGTH) * 100);
+              const defaultPct = Math.round((DEFAULT_BLOOM_STRENGTH / MAX_BLOOM_STRENGTH) * 100);
+              return (
+                <div
+                  className={`bg-[#10141c] border border-white/8 rounded-lg px-3.5 py-2.5 space-y-1.5 transition-opacity ${
+                    bloomOn ? 'opacity-100' : 'opacity-55'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2 text-xs text-[#cbd5e1]">
+                    <div className="min-w-0">
+                      <span className="font-bold text-white">Siła Blooma (Poświaty)</span>
+                      <span className="hidden sm:inline text-[10.5px] text-[#94a3b8] ml-2">
+                        Niższa wartość ogranicza oślepianie na niebie i reflektorach.
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      {Math.abs(bloomVal - DEFAULT_BLOOM_STRENGTH) > 0.005 && (
+                        <button
+                          type="button"
+                          onClick={() => onUpdateSettings({ bloomStrength: DEFAULT_BLOOM_STRENGTH })}
+                          className="text-[10px] font-display font-bold uppercase px-1.5 py-0.5 rounded bg-[#1b2230] hover:bg-[#273146] text-[#94a3b8] hover:text-white cursor-pointer"
+                        >
+                          Domyślne ({defaultPct}%)
+                        </button>
+                      )}
+                      <span
+                        data-testid="settings-bloom-strength-value"
+                        className="font-mono-tech text-[#38bdf8] font-bold tabular-nums min-w-[3.2ch] text-right"
+                      >
+                        {bloomPct}%
+                      </span>
+                    </div>
+                  </div>
+                  <input
+                    type="range"
+                    data-testid="settings-bloom-strength-slider"
+                    aria-label="Siła Blooma"
+                    min={0}
+                    max={100}
+                    step={1}
+                    disabled={!bloomOn}
+                    value={bloomPct}
+                    onChange={(e) => {
+                      const nextPct = Number(e.target.value);
+                      onUpdateSettings({
+                        bloomStrength: Number(((nextPct / 100) * MAX_BLOOM_STRENGTH).toFixed(3)),
+                      });
+                    }}
+                    className="w-full accent-[#38bdf8] disabled:cursor-not-allowed"
+                  />
+                </div>
+              );
+            })()}
           </section>
 
           {/* 1b. Gameplay: Collisions & Dynamic Racing Line */}

@@ -1,7 +1,116 @@
 import * as THREE from 'three';
-import { isWetAsphaltZone, TrackSpline } from './spline';
+import { isWetAsphaltZone, PARKING_BESTIA_LOT_BOUNDS, TrackSpline } from './spline';
 import { ProceduralTexturePack } from './textures';
 import { TrackDefinition } from './types';
+
+function createSoftParticleTexture(): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 64;
+  c.height = 64;
+  const ctx = c.getContext('2d')!;
+  const grad = ctx.createRadialGradient(32, 32, 2, 32, 32, 30);
+  grad.addColorStop(0, 'rgba(255,255,255,1)');
+  grad.addColorStop(0.35, 'rgba(255,255,255,0.75)');
+  grad.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 64, 64);
+  const tex = new THREE.CanvasTexture(c);
+  tex.needsUpdate = true;
+  return tex;
+}
+
+function addRoadsideTrees(
+  group: THREE.Group,
+  spline: TrackSpline,
+  theme: TrackDefinition['theme'],
+  treeCount: number,
+  minOffsetExtra: number,
+  hueBase: number,
+  hueSpread: number,
+  lightBase: number,
+): void {
+  const dummy = new THREE.Object3D();
+  const color = new THREE.Color();
+  const trunkGeo = new THREE.CylinderGeometry(0.26, 0.4, 3.4, 6);
+  const crownLowGeo = new THREE.ConeGeometry(2.6, 7.0, 7);
+  const crownTopGeo = new THREE.ConeGeometry(1.9, 6.0, 7);
+  const trunkMat = new THREE.MeshStandardMaterial({ color: 0x4b3621, roughness: 0.92 });
+  const crownMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.86 });
+
+  const trunks = new THREE.InstancedMesh(trunkGeo, trunkMat, treeCount);
+  const crownsLow = new THREE.InstancedMesh(crownLowGeo, crownMat, treeCount);
+  const crownsTop = new THREE.InstancedMesh(crownTopGeo, crownMat, treeCount);
+
+  const s0 = spline.samples[0];
+  const footprints: Array<{ x: number; z: number; r: number }> = [{ x: s0.x, z: s0.z, r: 42 }];
+  let placed = 0;
+
+  for (let i = 0; i < treeCount * 4 && placed < treeCount; i++) {
+    const s = spline.samples[(i * 7 + (i % 3)) % spline.samples.length];
+    const side = i % 2 === 0 ? 1 : -1;
+    const offset = spline.halfWidth + minOffsetExtra + ((i * 23) % 88);
+    const tx = s.x + s.rx * side * offset;
+    const tz = s.z + s.rz * side * offset;
+
+    let blocked = false;
+    for (let j = 0; j < spline.samples.length; j += 3) {
+      const sj = spline.samples[j];
+      const dx = tx - sj.x;
+      const dz = tz - sj.z;
+      if (dx * dx + dz * dz < (spline.halfWidth + Math.max(9.5, minOffsetExtra - 2.5)) ** 2) {
+        blocked = true;
+        break;
+      }
+    }
+    if (!blocked) {
+      for (let k = Math.max(0, footprints.length - 60); k < footprints.length; k++) {
+        const fp = footprints[k];
+        if ((tx - fp.x) ** 2 + (tz - fp.z) ** 2 < (fp.r + 3.0) ** 2) {
+          blocked = true;
+          break;
+        }
+      }
+    }
+    if (blocked) continue;
+    footprints.push({ x: tx, z: tz, r: 3.0 });
+
+    const scale = 0.78 + ((i * 17) % 8) * 0.13;
+    const gy = sampleTerrainY(spline, tx, tz, theme) - 0.55;
+    dummy.position.set(tx, gy + 1.5 * scale, tz);
+    dummy.rotation.set(0, i * 0.91, 0);
+    dummy.scale.set(scale, scale, scale);
+    dummy.updateMatrix();
+    trunks.setMatrixAt(placed, dummy.matrix);
+
+    dummy.position.set(tx, gy + 5.1 * scale, tz);
+    dummy.updateMatrix();
+    crownsLow.setMatrixAt(placed, dummy.matrix);
+
+    dummy.position.set(tx, gy + 8.4 * scale, tz);
+    dummy.updateMatrix();
+    crownsTop.setMatrixAt(placed, dummy.matrix);
+
+    color.setHSL(
+      hueBase + (((i * 37) % 100) / 100) * hueSpread,
+      0.42 + (placed % 3) * 0.08,
+      lightBase + (placed % 5) * 0.035,
+    );
+    crownsLow.setColorAt(placed, color);
+    crownsTop.setColorAt(placed, color);
+    placed++;
+  }
+
+  trunks.count = placed;
+  crownsLow.count = placed;
+  crownsTop.count = placed;
+  trunks.castShadow = true;
+  crownsLow.castShadow = true;
+  crownsTop.castShadow = true;
+  trunks.computeBoundingSphere();
+  crownsLow.computeBoundingSphere();
+  crownsTop.computeBoundingSphere();
+  group.add(trunks, crownsLow, crownsTop);
+}
 
 function createRoadGeometry(
   spline: TrackSpline,
@@ -241,13 +350,22 @@ function sampleTerrainY(
   const sampleStep = Math.max(2, Math.floor(samples.length / 80));
   const clearRadius = spline.halfWidth + 15;
   const blendBand = 26;
-  const isMountain = theme === 'tatry_alpine' || theme === 'mountains_sowie' || theme === 'nurburgring';
+  const isMountain =
+    theme === 'tatry_alpine' ||
+    theme === 'mountains_sowie' ||
+    theme === 'nurburgring' ||
+    theme === 'bieszczady' ||
+    theme === 'mazury_lake';
   const hillAmp =
-    theme === 'tatry_alpine'
+    theme === 'tatry_alpine' || theme === 'bieszczady'
       ? 1.85
       : isMountain
         ? 1.25
-        : 0.42;
+        : theme === 'silesia_gp'
+          ? 0.65
+          : theme === 'parking_bestia'
+            ? 0.14
+            : 0.42;
 
   let minDistSq = Infinity;
   let nearY = 0;
@@ -290,7 +408,12 @@ function createSculptedTerrainGeometry(
 
   const pos = geo.attributes.position as THREE.BufferAttribute;
   const colors = new Float32Array(pos.count * 3);
-  const isMountain = theme === 'tatry_alpine' || theme === 'mountains_sowie' || theme === 'nurburgring';
+  const isMountain =
+    theme === 'tatry_alpine' ||
+    theme === 'mountains_sowie' ||
+    theme === 'nurburgring' ||
+    theme === 'bieszczady' ||
+    theme === 'mazury_lake';
 
   for (let i = 0; i < pos.count; i++) {
     const wx = pos.getX(i) + centerX;
@@ -306,11 +429,24 @@ function createSculptedTerrainGeometry(
         r = 0.55 + elevNorm * 0.36;
         g = 0.68 + elevNorm * 0.24;
         b = 0.55 + elevNorm * 0.36;
+      } else if (theme === 'bieszczady') {
+        // Golden autumn połoniny slopes
+        r = 0.78 + elevNorm * 0.14;
+        g = 0.66 - elevNorm * 0.04;
+        b = 0.36 + elevNorm * 0.08;
+      } else if (theme === 'mazury_lake') {
+        r = 0.54 + elevNorm * 0.16;
+        g = 0.76 + elevNorm * 0.12;
+        b = 0.48 + elevNorm * 0.1;
       } else {
         r = 0.68 + elevNorm * 0.2;
         g = 0.78 + elevNorm * 0.14;
         b = 0.62 + elevNorm * 0.12;
       }
+    } else if (theme === 'silesia_gp') {
+      r = 0.62;
+      g = 0.74;
+      b = 0.56;
     } else if (theme === 'katowice_night') {
       r = 0.36;
       g = 0.4;
@@ -399,10 +535,20 @@ export function buildTrackEnvironment(
     sg.addColorStop(0.8, '#cbd5e1');
     sg.addColorStop(1, '#f5d0a9');
   } else if (isParking) {
-    sg.addColorStop(0, '#0f172a');
-    sg.addColorStop(0.45, '#1e293b');
-    sg.addColorStop(0.78, '#334155');
-    sg.addColorStop(1, '#475569');
+    sg.addColorStop(0, track.id === 'parking_bestia_home' ? '#1e3a5f' : '#0f172a');
+    sg.addColorStop(0.45, track.id === 'parking_bestia_home' ? '#3b6ea5' : '#1e293b');
+    sg.addColorStop(0.78, track.id === 'parking_bestia_home' ? '#93c5fd' : '#334155');
+    sg.addColorStop(1, track.id === 'parking_bestia_home' ? '#fde68a' : '#475569');
+  } else if (track.theme === 'bieszczady') {
+    sg.addColorStop(0, '#334e70');
+    sg.addColorStop(0.48, '#7fa1c3');
+    sg.addColorStop(0.82, '#e8d5b7');
+    sg.addColorStop(1, '#fcd399');
+  } else if (track.theme === 'mazury_lake') {
+    sg.addColorStop(0, '#0284c7');
+    sg.addColorStop(0.48, '#38bdf8');
+    sg.addColorStop(0.82, '#bae6fd');
+    sg.addColorStop(1, '#fef9e7');
   } else {
     sg.addColorStop(0, '#2563eb');
     sg.addColorStop(0.46, '#60a5fa');
@@ -529,7 +675,11 @@ export function buildTrackEnvironment(
     const isGrassTheme =
       track.theme === 'mountains_sowie' ||
       track.theme === 'nurburgring' ||
-      track.theme === 'tatry_alpine';
+      track.theme === 'tatry_alpine' ||
+      track.theme === 'mazury_lake' ||
+      track.theme === 'bieszczady' ||
+      track.theme === 'silesia_gp' ||
+      track.id === 'parking_bestia_home';
     const groundTex = isGrassTheme ? textures.terrainGrassMap : textures.terrainUrbanMap;
     const groundMat = new THREE.MeshStandardMaterial({
       map: groundTex,
@@ -548,63 +698,68 @@ export function buildTrackEnvironment(
     group.add(ground);
   }
 
-  // 2. Road Ribbon Mesh (with earthen/stone embankment skirts on elevated ground tracks!)
-  const roadTex = track.isElevatedZelbet
-    ? textures.zelbetDeckMap
-    : track.eventType === 'drift'
-      ? textures.parkingMap
-      : textures.asphaltMap;
+  // Special case: Huge Open Asphalt Parking Lot + Residential House ("Parking pod Domem")
+  const isOpenHomeParking = track.id === 'parking_bestia_home';
 
-  const roadMat = new THREE.MeshStandardMaterial({
-    map: roadTex,
-    bumpMap: track.isElevatedZelbet ? textures.concreteBumpMap : textures.asphaltBumpMap,
-    bumpScale: track.isElevatedZelbet ? 0.14 : 0.075,
-    color: 0xffffff,
-    roughness: track.isElevatedZelbet ? 0.78 : 0.84,
-    metalness: 0.06,
-  });
-  const skirtThickness = track.isElevatedZelbet ? 2.6 : 0;
-  const roadGeo = createRoadGeometry(spline, skirtThickness, 0);
-  const roadMesh = new THREE.Mesh(roadGeo, roadMat);
-  roadMesh.receiveShadow = true;
-  group.add(roadMesh);
+  if (!isOpenHomeParking) {
+    // 2. Road Ribbon Mesh (with earthen/stone embankment skirts on elevated ground tracks!)
+    const roadTex = track.isElevatedZelbet
+      ? textures.zelbetDeckMap
+      : track.eventType === 'drift'
+        ? textures.parkingMap
+        : textures.asphaltMap;
 
-  // 2a. Flat Solid Shoulder Shelf + Sloped Embankment (so curbs, rails, posts & signs sit 100% grounded!)
-  if (!track.isElevatedZelbet) {
-    const isDriftTrack = track.eventType === 'drift';
-    const shoulderGeo = createShoulderEmbankmentGeometry(
-      spline,
-      isDriftTrack ? 1.8 : 18.0,
-      isDriftTrack ? 2.8 : 9.5,
-      isDriftTrack,
-      track.theme,
-    );
-    const shoulderMat = new THREE.MeshStandardMaterial({
-      vertexColors: true,
-      roughness: isDriftTrack ? 0.9 : 0.94,
-      metalness: 0.03,
-      polygonOffset: true,
-      polygonOffsetFactor: 2,
-      polygonOffsetUnits: 2,
+    const roadMat = new THREE.MeshStandardMaterial({
+      map: roadTex,
+      bumpMap: track.isElevatedZelbet ? textures.concreteBumpMap : textures.asphaltBumpMap,
+      bumpScale: track.isElevatedZelbet ? 0.14 : 0.075,
+      color: 0xffffff,
+      roughness: track.isElevatedZelbet ? 0.78 : 0.84,
+      metalness: 0.06,
     });
-    const shoulderMesh = new THREE.Mesh(shoulderGeo, shoulderMat);
-    shoulderMesh.receiveShadow = true;
-    group.add(shoulderMesh);
-  }
+    const skirtThickness = track.isElevatedZelbet ? 2.6 : 0;
+    const roadGeo = createRoadGeometry(spline, skirtThickness, 0);
+    const roadMesh = new THREE.Mesh(roadGeo, roadMat);
+    roadMesh.receiveShadow = true;
+    group.add(roadMesh);
 
-  // 2b. Track Edge Curbs / Shoulders
-  const curbGeo = createRoadCurbGeometry(spline, track.isElevatedZelbet);
-  const curbMat = new THREE.MeshStandardMaterial({
-    vertexColors: true,
-    roughness: 0.78,
-    metalness: 0.05,
-    polygonOffset: true,
-    polygonOffsetFactor: -1,
-    polygonOffsetUnits: -1,
-  });
-  const curbMesh = new THREE.Mesh(curbGeo, curbMat);
-  curbMesh.receiveShadow = true;
-  group.add(curbMesh);
+    // 2a. Flat Solid Shoulder Shelf + Sloped Embankment (so curbs, rails, posts & signs sit 100% grounded!)
+    if (!track.isElevatedZelbet) {
+      const isDriftTrack = track.eventType === 'drift';
+      const shoulderGeo = createShoulderEmbankmentGeometry(
+        spline,
+        isDriftTrack ? 1.8 : 18.0,
+        isDriftTrack ? 2.8 : 9.5,
+        isDriftTrack,
+        track.theme,
+      );
+      const shoulderMat = new THREE.MeshStandardMaterial({
+        vertexColors: true,
+        roughness: isDriftTrack ? 0.9 : 0.94,
+        metalness: 0.03,
+        polygonOffset: true,
+        polygonOffsetFactor: 2,
+        polygonOffsetUnits: 2,
+      });
+      const shoulderMesh = new THREE.Mesh(shoulderGeo, shoulderMat);
+      shoulderMesh.receiveShadow = true;
+      group.add(shoulderMesh);
+    }
+
+    // 2b. Track Edge Curbs / Shoulders
+    const curbGeo = createRoadCurbGeometry(spline, track.isElevatedZelbet);
+    const curbMat = new THREE.MeshStandardMaterial({
+      vertexColors: true,
+      roughness: 0.78,
+      metalness: 0.05,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+    });
+    const curbMesh = new THREE.Mesh(curbGeo, curbMat);
+    curbMesh.receiveShadow = true;
+    group.add(curbMesh);
+  }
 
   // 2b2. Wet Asphalt Reflective Puddle Overlay on Designated Damp Sectors
   if (!track.isElevatedZelbet && track.eventType === 'race') {
@@ -825,7 +980,7 @@ export function buildTrackEnvironment(
       boardPosts.computeBoundingSphere();
       group.add(boards, boardPosts);
     }
-  } else if (!track.isElevatedZelbet && track.eventType === 'drift') {
+  } else if (!track.isElevatedZelbet && track.eventType === 'drift' && !isOpenHomeParking) {
     // Visible grounded concrete Jersey barriers matching exact physics collision segments on drift arenas
     const isAcademy = track.theme === 'drift_academy';
     const wallHeight = isAcademy ? 0.58 : 1.08;
@@ -947,6 +1102,8 @@ export function buildTrackEnvironment(
   // 3. Start/Finish Complex: Checkered Strip, Starting Lights Gantry, Pit Wall, Timing Tower & Trybuna Grandstand
   const s0 = spline.samples[0];
   const startHeading = Math.atan2(s0.tz, s0.tx);
+  // (Skip wide checkered strip & gantry on open home parking lot so there is zero white glare block or inner pillar)
+  if (!isOpenHomeParking) {
   const startStrip = new THREE.Mesh(
     new THREE.PlaneGeometry(3.4, spline.roadWidth * 0.92),
     new THREE.MeshStandardMaterial({
@@ -1113,6 +1270,7 @@ export function buildTrackEnvironment(
     gantryGroup.add(standBase, standTier, standRoof, standPillarL, standPillarR, rcCore, rcGlass, rcRoof, pitWall);
   }
   group.add(gantryGroup);
+  }
 
   // 4. Theme-Specific Scenery & Landmarks!
   if (track.isElevatedZelbet) {
@@ -1280,15 +1438,19 @@ export function buildTrackEnvironment(
   } else if (
     track.theme === 'mountains_sowie' ||
     track.theme === 'nurburgring' ||
-    track.theme === 'tatry_alpine'
+    track.theme === 'tatry_alpine' ||
+    track.theme === 'mazury_lake' ||
+    track.theme === 'bieszczady'
   ) {
     const isTatry = track.theme === 'tatry_alpine';
-    const treeCount = 155;
+    const isBieszczady = track.theme === 'bieszczady';
+    const isMazury = track.theme === 'mazury_lake';
+    const treeCount = 380;
     const trunkGeo = new THREE.CylinderGeometry(0.28, 0.42, 3.4, 6);
     const crownLowGeo = new THREE.ConeGeometry(2.7, 7.2, 7);
     const crownTopGeo = new THREE.ConeGeometry(2.0, 6.2, 7);
     const trunkMat = new THREE.MeshStandardMaterial({ color: 0x4b3621, roughness: 0.9 });
-    const crownMat = new THREE.MeshStandardMaterial({ color: 0x1e4620, roughness: 0.84 });
+    const crownMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.84 });
 
     const trunks = new THREE.InstancedMesh(trunkGeo, trunkMat, treeCount);
     const crownsLow = new THREE.InstancedMesh(crownLowGeo, crownMat, treeCount);
@@ -1340,7 +1502,15 @@ export function buildTrackEnvironment(
       dummy.updateMatrix();
       crownsTop.setMatrixAt(placed, dummy.matrix);
 
-      color.setHSL(isTatry ? 0.36 : 0.32, 0.44, 0.15 + (placed % 4) * 0.04);
+      if (isBieszczady) {
+        // Golden autumn foliage mix (ochre, copper, deep pine)
+        const palette = [0.06, 0.09, 0.12, 0.30];
+        color.setHSL(palette[placed % palette.length], 0.58, 0.24 + (placed % 4) * 0.055);
+      } else if (isMazury) {
+        color.setHSL(0.31 + (placed % 4) * 0.025, 0.48, 0.2 + (placed % 4) * 0.045);
+      } else {
+        color.setHSL(isTatry ? 0.36 : 0.32, 0.44, 0.16 + (placed % 4) * 0.04);
+      }
       crownsLow.setColorAt(placed, color);
       crownsTop.setColorAt(placed, color);
       placed++;
@@ -1393,8 +1563,55 @@ export function buildTrackEnvironment(
     rocks.computeBoundingSphere();
     group.add(rocks);
 
+    // Mazury scenic blue lake inside the loop + wooden fishing dock + sailboats!
+    if (isMazury) {
+      const lakeMat = new THREE.MeshStandardMaterial({
+        map: textures.waterMap,
+        color: 0x7dd3fc,
+        roughness: 0.16,
+        metalness: 0.32,
+      });
+      const lakeDisc = new THREE.Mesh(new THREE.CircleGeometry(105, 32), lakeMat);
+      lakeDisc.rotation.x = -Math.PI / 2;
+      lakeDisc.position.set(centerX - 18, -0.15, centerZ + 8);
+      group.add(lakeDisc);
+
+      const dockMat = new THREE.MeshStandardMaterial({ color: 0x7c5c3e, roughness: 0.88 });
+      const dock = new THREE.Mesh(new THREE.BoxGeometry(22, 0.5, 4.4), dockMat);
+      dock.position.set(centerX + 54, 0.45, centerZ + 8);
+      group.add(dock);
+
+      const boatHull = new THREE.InstancedMesh(
+        new THREE.BoxGeometry(6.5, 1.3, 2.3),
+        new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.35 }),
+        6,
+      );
+      const boatSail = new THREE.InstancedMesh(
+        new THREE.ConeGeometry(2.3, 8.2, 3),
+        new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.5 }),
+        6,
+      );
+      for (let b = 0; b < 6; b++) {
+        const ang = (b / 6) * Math.PI * 2 + 0.35;
+        const rr = 34 + (b % 3) * 18;
+        const bx = centerX - 18 + Math.cos(ang) * rr;
+        const bz = centerZ + 8 + Math.sin(ang) * rr;
+        dummy.position.set(bx, 0.5, bz);
+        dummy.rotation.set(0, ang + 0.8, 0);
+        dummy.scale.set(1, 1, 1);
+        dummy.updateMatrix();
+        boatHull.setMatrixAt(b, dummy.matrix);
+        dummy.position.set(bx, 5.1, bz);
+        dummy.updateMatrix();
+        boatSail.setMatrixAt(b, dummy.matrix);
+      }
+      boatHull.computeBoundingSphere();
+      boatSail.computeBoundingSphere();
+      group.add(boatHull, boatSail);
+    }
+
     // Alpine Wooden Mountain Chalets ("Schronisko") grounded with deep stone foundations & glowing windows
-    if (isTatry || track.theme === 'mountains_sowie') {
+    if (isTatry || isBieszczady || track.theme === 'mountains_sowie') {
       const woodMat = new THREE.MeshStandardMaterial({ color: 0x78350f, roughness: 0.85 });
       const plinthMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.92 });
       const chaletRoofMat = new THREE.MeshStandardMaterial({ color: isTatry ? 0xe2e8f0 : 0x334155, roughness: 0.7 });
@@ -1481,13 +1698,13 @@ export function buildTrackEnvironment(
     const pineTrunkGeo = new THREE.CylinderGeometry(0.24, 0.34, 2.6, 6);
     const pineMat = new THREE.MeshStandardMaterial({ color: 0x22543d, roughness: 0.85 });
     const pineTrunkMat = new THREE.MeshStandardMaterial({ color: 0x5c3d28, roughness: 0.92 });
-    const pines = new THREE.InstancedMesh(pineGeo, pineMat, 75);
-    const pineTrunks = new THREE.InstancedMesh(pineTrunkGeo, pineTrunkMat, 75);
+    const pines = new THREE.InstancedMesh(pineGeo, pineMat, 165);
+    const pineTrunks = new THREE.InstancedMesh(pineTrunkGeo, pineTrunkMat, 165);
     let pIdx = 0;
-    for (let i = 0; i < 140 && pIdx < 75; i++) {
-      const s = spline.samples[(i * 6) % spline.samples.length];
+    for (let i = 0; i < 360 && pIdx < 165; i++) {
+      const s = spline.samples[(i * 3) % spline.samples.length];
       const side = i % 2 === 0 ? 1 : -1;
-      const offset = spline.halfWidth + 8 + ((i * 7) % 10);
+      const offset = spline.halfWidth + 7.5 + ((i * 7) % 10.5);
       const tx = s.x + s.rx * side * offset;
       const tz = s.z + s.rz * side * offset;
       let tooClose = false;
@@ -1793,6 +2010,52 @@ export function buildTrackEnvironment(
     spodekRim.rotation.x = Math.PI / 2;
     spodekRim.position.set(centerX, spodekY + 12.1, centerZ);
     group.add(spodekBase, spodekDome, spodekRim);
+    // Urban boulevard trees around Katowice night circuit
+    addRoadsideTrees(group, spline, track.theme, 120, 14, 0.34, 0.06, 0.14);
+  } else if (track.theme === 'silesia_gp') {
+    // Modern Grand Prix circuit: grandstands, paddock garages, pit wall & lush forest trees!
+    addRoadsideTrees(group, spline, track.theme, 260, 14, 0.29, 0.08, 0.22);
+
+    const standMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.65, metalness: 0.3 });
+    const roofMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.4, metalness: 0.45 });
+    const redAccent = new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.5 });
+    for (const frac of [0.08, 0.32, 0.62, 0.84]) {
+      const s = spline.samples[Math.floor(frac * spline.samples.length)];
+      const side = frac === 0.32 ? -1 : 1;
+      const standGrp = new THREE.Group();
+      const gx = s.x + s.rx * side * (spline.halfWidth + 24);
+      const gz = s.z + s.rz * side * (spline.halfWidth + 24);
+      const gy = sampleTerrainY(spline, gx, gz, track.theme);
+      standGrp.position.set(gx, gy, gz);
+      standGrp.rotation.y = -Math.atan2(s.tz, s.tx);
+      const tiers = new THREE.Mesh(new THREE.BoxGeometry(46, 9, 14), standMat);
+      tiers.position.y = 4.5;
+      tiers.castShadow = true;
+      tiers.receiveShadow = true;
+      const canopy = new THREE.Mesh(new THREE.BoxGeometry(48, 0.9, 18), roofMat);
+      canopy.position.set(0, 12.2, 0);
+      canopy.castShadow = true;
+      const stripe = new THREE.Mesh(new THREE.BoxGeometry(48, 1.0, 0.6), redAccent);
+      stripe.position.set(0, 12.2, side * -9.1);
+      standGrp.add(tiers, canopy, stripe);
+      group.add(standGrp);
+    }
+
+    // Modern Pit/Paddock Control Tower in infield
+    const towerGrp = new THREE.Group();
+    towerGrp.position.set(s0.x + 28, sampleTerrainY(spline, s0.x + 28, s0.z + 32, track.theme), s0.z + 32);
+    const tBase = new THREE.Mesh(new THREE.BoxGeometry(16, 22, 12), roofMat);
+    tBase.position.y = 11;
+    tBase.castShadow = true;
+    const tGlass = new THREE.Mesh(
+      new THREE.BoxGeometry(16.5, 5.5, 12.5),
+      new THREE.MeshStandardMaterial({ color: 0x0f172a, metalness: 0.85, roughness: 0.15 }),
+    );
+    tGlass.position.y = 17.5;
+    const tCap = new THREE.Mesh(new THREE.BoxGeometry(18, 1.2, 14), redAccent);
+    tCap.position.y = 22.6;
+    towerGrp.add(tBase, tGlass, tCap);
+    group.add(towerGrp);
   } else if (track.theme === 'nowa_huta' || track.theme === 'highway_a4') {
     const bldgMat = new THREE.MeshStandardMaterial({
       map: textures.concreteWallMap,
@@ -1940,6 +2203,282 @@ export function buildTrackEnvironment(
       tollGrp.add(canopy);
       group.add(tollGrp);
     }
+    // Lush roadside trees along Nowa Huta avenues and Autostrada A4!
+    addRoadsideTrees(group, spline, track.theme, 190, 13, 0.28, 0.08, 0.19);
+  } else if (isOpenHomeParking) {
+    // HUGE OPEN ASPHALT PARKING LOT + REALISTIC POLISH RESIDENTIAL HOUSE ("Parking pod Domem")
+    // Zero interior barriers or pillars — pure wide-open space for ripping donuts (bączki)!
+    const { minX: lotMinX, maxX: lotMaxX, minZ: lotMinZ, maxZ: lotMaxZ } = PARKING_BESTIA_LOT_BOUNDS;
+    const lotW = lotMaxX - lotMinX;
+    const lotD = lotMaxZ - lotMinZ;
+    const lotCX = (lotMinX + lotMaxX) * 0.5;
+    const lotCZ = (lotMinZ + lotMaxZ) * 0.5;
+
+    // 1. Massive Continuous Asphalt Pad (tiled parkingMap with donut arcs, zero highway lane stripes!)
+    const lotAsphaltMap = textures.parkingMap.clone();
+    lotAsphaltMap.wrapS = THREE.RepeatWrapping;
+    lotAsphaltMap.wrapT = THREE.RepeatWrapping;
+    lotAsphaltMap.repeat.set(10, 7);
+    lotAsphaltMap.needsUpdate = true;
+    const lotBumpMap = textures.asphaltBumpMap.clone();
+    lotBumpMap.wrapS = THREE.RepeatWrapping;
+    lotBumpMap.wrapT = THREE.RepeatWrapping;
+    lotBumpMap.repeat.set(18, 12);
+    lotBumpMap.needsUpdate = true;
+    const lotMat = new THREE.MeshStandardMaterial({
+      map: lotAsphaltMap,
+      bumpMap: lotBumpMap,
+      bumpScale: 0.055,
+      color: 0xe2e8f0,
+      roughness: 0.88,
+      metalness: 0.04,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+    });
+    const lotFloor = new THREE.Mesh(new THREE.PlaneGeometry(lotW, lotD), lotMat);
+    lotFloor.rotation.x = -Math.PI / 2;
+    lotFloor.position.set(lotCX, 0.04, lotCZ);
+    lotFloor.receiveShadow = true;
+    group.add(lotFloor);
+
+    // 2. Painted Parking Stalls strictly along North & South perimeter (keeping massive center 100% open!)
+    const lineMat = new THREE.MeshBasicMaterial({
+      color: 0xf8fafc,
+      transparent: true,
+      opacity: 0.82,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
+    });
+    const stallGeo = new THREE.PlaneGeometry(0.28, 12.5);
+    stallGeo.rotateX(-Math.PI / 2);
+    const stallsXCount = Math.floor((lotW - 36) / 6.5);
+    const stalls = new THREE.InstancedMesh(stallGeo, lineMat, stallsXCount * 2);
+    let stIdx = 0;
+    for (let i = 0; i < stallsXCount; i++) {
+      const sx = lotMinX + 18 + i * 6.5;
+      // North edge stalls (near the house)
+      dummy.position.set(sx, 0.08, lotMinZ + 7.5);
+      dummy.rotation.set(0, 0, 0);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      stalls.setMatrixAt(stIdx++, dummy.matrix);
+      // South edge stalls
+      dummy.position.set(sx, 0.08, lotMaxZ - 7.5);
+      dummy.updateMatrix();
+      stalls.setMatrixAt(stIdx++, dummy.matrix);
+    }
+    stalls.count = stIdx;
+    stalls.computeBoundingSphere();
+    group.add(stalls);
+
+    // Big yellow donut target rings painted in the huge open center (purely visual paint, zero collision!)
+    const donutRingMat = new THREE.MeshBasicMaterial({
+      color: 0xf59e0b,
+      transparent: true,
+      opacity: 0.72,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -3,
+      polygonOffsetUnits: -3,
+    });
+    for (const [rx, rz, innerR, outerR] of [
+      [lotCX, lotCZ, 22, 23.4],
+      [lotCX - 72, lotCZ + 8, 14, 15.1],
+      [lotCX + 72, lotCZ + 8, 14, 15.1],
+    ]) {
+      const ring = new THREE.Mesh(new THREE.RingGeometry(innerR, outerR, 48), donutRingMat);
+      ring.rotation.x = -Math.PI / 2;
+      ring.position.set(rx, 0.085, rz);
+      group.add(ring);
+    }
+
+    // 3. Perimeter Concrete Curbs & Low Boundary Fence matching PARKING_BESTIA_LOT_BOUNDS
+    const curbFenceMat = new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.85, metalness: 0.15 });
+    const railH = 1.25;
+    const northWall = new THREE.Mesh(new THREE.BoxGeometry(lotW + 2, railH, 1.0), curbFenceMat);
+    northWall.position.set(lotCX, railH * 0.5, lotMinZ - 0.5);
+    const southWall = new THREE.Mesh(new THREE.BoxGeometry(lotW + 2, railH, 1.0), curbFenceMat);
+    southWall.position.set(lotCX, railH * 0.5, lotMaxZ + 0.5);
+    const westWall = new THREE.Mesh(new THREE.BoxGeometry(1.0, railH, lotD + 2), curbFenceMat);
+    westWall.position.set(lotMinX - 0.5, railH * 0.5, lotCZ);
+    const eastWall = new THREE.Mesh(new THREE.BoxGeometry(1.0, railH, lotD + 2), curbFenceMat);
+    eastWall.position.set(lotMaxX + 0.5, railH * 0.5, lotCZ);
+    group.add(northWall, southWall, westWall, eastWall);
+
+    // 4. Perimeter Floodlight Masts (kept outside the asphalt so center stays 100% open!)
+    const mastMat = new THREE.MeshStandardMaterial({ color: 0x475569, metalness: 0.6 });
+    const floodMat = new THREE.MeshStandardMaterial({ color: 0xfef9c3, emissive: 0xfef08a, emissiveIntensity: 1.4 });
+    const lightCoords: Array<[number, number]> = [
+      [lotMinX + 20, lotMinZ - 3],
+      [lotCX - 48, lotMinZ - 3],
+      [lotCX + 48, lotMinZ - 3],
+      [lotMaxX - 20, lotMinZ - 3],
+      [lotMinX + 20, lotMaxZ + 3],
+      [lotCX, lotMaxZ + 3],
+      [lotMaxX - 20, lotMaxZ + 3],
+      [lotMinX - 3, lotCZ],
+      [lotMaxX + 3, lotCZ],
+    ];
+    for (const [lx, lz] of lightCoords) {
+      const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.34, 14, 8), mastMat);
+      mast.position.set(lx, 7, lz);
+      mast.castShadow = true;
+      const head = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.7, 1.0), floodMat);
+      head.position.set(lx, 14, lz);
+      group.add(mast, head);
+    }
+
+    // 5. Large Realistic Polish Residential House / Villa framed directly ahead beside the East edge of the lot!
+    // Facing West (-X) straight toward the open parking lot and spawn view so you immediately see home & garage.
+    const houseX = lotMaxX + 34;
+    const houseZ = -18;
+    const houseGrp = new THREE.Group();
+    houseGrp.position.set(houseX, 0, houseZ);
+    houseGrp.rotation.y = -Math.PI / 2;
+
+    // Manicured green yard & stone driveway connecting house to the parking lot
+    const lawn = new THREE.Mesh(
+      new THREE.PlaneGeometry(118, 62),
+      new THREE.MeshStandardMaterial({ color: 0x3b6e38, roughness: 0.96 }),
+    );
+    lawn.rotation.x = -Math.PI / 2;
+    lawn.position.set(0, 0.02, 2);
+    lawn.receiveShadow = true;
+    const driveway = new THREE.Mesh(
+      new THREE.PlaneGeometry(24, 34),
+      new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.88 }),
+    );
+    driveway.rotation.x = -Math.PI / 2;
+    driveway.position.set(-14, 0.05, 19);
+    driveway.receiveShadow = true;
+    houseGrp.add(lawn, driveway);
+
+    // Main 2-story plastered house body + foundation plinth
+    const plasterMat = new THREE.MeshStandardMaterial({ color: 0xf5efe6, roughness: 0.82 });
+    const trimMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.7 });
+    const roofTileMat = new THREE.MeshStandardMaterial({ color: 0x8b2f23, roughness: 0.72 });
+    const winLitMat = new THREE.MeshStandardMaterial({
+      color: 0x1e293b,
+      emissive: 0xfde047,
+      emissiveIntensity: 0.65,
+      roughness: 0.18,
+      metalness: 0.6,
+    });
+    const garageDoorMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.55, metalness: 0.35 });
+    const woodDeckMat = new THREE.MeshStandardMaterial({ color: 0x7c5333, roughness: 0.88 });
+
+    const plinth = new THREE.Mesh(new THREE.BoxGeometry(34, 1.4, 20), trimMat);
+    plinth.position.set(8, 0.7, -4);
+    const mainBody = new THREE.Mesh(new THREE.BoxGeometry(33, 12.2, 19), plasterMat);
+    mainBody.position.set(8, 7.2, -4);
+    mainBody.castShadow = true;
+    mainBody.receiveShadow = true;
+
+    // Pitched hipped terracotta roof
+    const mainRoof = new THREE.Mesh(new THREE.ConeGeometry(24, 9.8, 4), roofTileMat);
+    mainRoof.rotation.y = Math.PI / 4;
+    mainRoof.scale.set(1.25, 1, 0.82);
+    mainRoof.position.set(8, 18.0, -4);
+    mainRoof.castShadow = true;
+
+    // Brick chimney
+    const chimney = new THREE.Mesh(new THREE.BoxGeometry(2.4, 7.2, 2.4), new THREE.MeshStandardMaterial({ color: 0x7c2d12, roughness: 0.9 }));
+    chimney.position.set(15, 20.5, -6);
+
+    // Double attached garage wing on left side facing parking lot
+    const garage = new THREE.Mesh(new THREE.BoxGeometry(19, 7.2, 16), plasterMat);
+    garage.position.set(-16, 3.6, -1.5);
+    garage.castShadow = true;
+    garage.receiveShadow = true;
+    const garageRoof = new THREE.Mesh(new THREE.BoxGeometry(20.6, 0.9, 17.6), trimMat);
+    garageRoof.position.set(-16, 7.6, -1.5);
+    const doorL = new THREE.Mesh(new THREE.BoxGeometry(6.4, 4.6, 0.35), garageDoorMat);
+    doorL.position.set(-20.2, 2.3, 6.55);
+    const doorR = doorL.clone();
+    doorR.position.x = -11.8;
+
+    // Front wooden porch & terrace + front entrance door + glowing windows on front/back
+    const terrace = new THREE.Mesh(new THREE.BoxGeometry(24, 0.55, 6.5), woodDeckMat);
+    terrace.position.set(8, 0.28, 8.6);
+    const frontDoor = new THREE.Mesh(new THREE.BoxGeometry(2.8, 4.8, 0.35), woodDeckMat);
+    frontDoor.position.set(2.5, 3.5, 5.58);
+    houseGrp.add(plinth, mainBody, mainRoof, chimney, garage, garageRoof, doorL, doorR, terrace, frontDoor);
+
+    for (const wx of [-2, 8, 16, 22]) {
+      // Ground floor window (skip center door slot)
+      if (wx !== 2) {
+        const winLow = new THREE.Mesh(new THREE.BoxGeometry(3.6, 2.8, 0.3), winLitMat);
+        winLow.position.set(wx + (wx === -2 ? 12 : 0), 4.6, 5.55);
+        if (wx !== -2) houseGrp.add(winLow);
+      }
+      // Upper floor window
+      const winUp = new THREE.Mesh(new THREE.BoxGeometry(3.6, 2.8, 0.3), winLitMat);
+      winUp.position.set(wx + (wx === -2 ? -0.5 : 0), 10.2, 5.55);
+      houseGrp.add(winUp);
+    }
+
+    // Lush garden hedge & backyard trees framing the house
+    const hedgeMat = new THREE.MeshStandardMaterial({ color: 0x1e4f27, roughness: 0.92 });
+    const hedgeL = new THREE.Mesh(new THREE.BoxGeometry(32, 2.4, 2.2), hedgeMat);
+    hedgeL.position.set(-39, 1.2, 22);
+    const hedgeR = new THREE.Mesh(new THREE.BoxGeometry(46, 2.4, 2.2), hedgeMat);
+    hedgeR.position.set(34, 1.2, 22);
+    houseGrp.add(hedgeL, hedgeR);
+
+    group.add(houseGrp);
+
+    // Rich ring of trees surrounding the entire parking lot & house yard (kept safely outside the fence!)
+    const treeCount = 190;
+    const tTrunkGeo = new THREE.CylinderGeometry(0.28, 0.44, 3.6, 6);
+    const tCrownLowGeo = new THREE.ConeGeometry(3.0, 8.2, 7);
+    const tCrownTopGeo = new THREE.ConeGeometry(2.2, 6.8, 7);
+    const tTrunkMat = new THREE.MeshStandardMaterial({ color: 0x4b3621, roughness: 0.92 });
+    const tCrownMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.85 });
+    const tTrunks = new THREE.InstancedMesh(tTrunkGeo, tTrunkMat, treeCount);
+    const tLow = new THREE.InstancedMesh(tCrownLowGeo, tCrownMat, treeCount);
+    const tTop = new THREE.InstancedMesh(tCrownTopGeo, tCrownMat, treeCount);
+    let tp = 0;
+    for (let i = 0; i < 420 && tp < treeCount; i++) {
+      const ang = (i / 190) * Math.PI * 2 + (i % 5) * 0.08;
+      const distX = (lotW * 0.5) + 26 + ((i * 29) % 140);
+      const distZ = (lotD * 0.5) + 28 + ((i * 37) % 120);
+      const tx = lotCX + Math.cos(ang) * distX;
+      const tz = lotCZ + Math.sin(ang) * distZ;
+      // Keep driveway & house footprint clean (house sits beside East edge facing the lot)
+      if (tx > lotMaxX - 2 && tx < houseX + 36 && tz > houseZ - 58 && tz < houseZ + 58) continue;
+      if (tx > lotMinX - 10 && tx < lotMaxX + 10 && tz > lotMinZ - 10 && tz < lotMaxZ + 10) continue;
+      const sc = 0.85 + (i % 6) * 0.16;
+      const gy = sampleTerrainY(spline, tx, tz, track.theme) - 0.5;
+      dummy.position.set(tx, gy + 1.6 * sc, tz);
+      dummy.rotation.set(0, i * 0.7, 0);
+      dummy.scale.set(sc, sc, sc);
+      dummy.updateMatrix();
+      tTrunks.setMatrixAt(tp, dummy.matrix);
+      dummy.position.set(tx, gy + 5.6 * sc, tz);
+      dummy.updateMatrix();
+      tLow.setMatrixAt(tp, dummy.matrix);
+      dummy.position.set(tx, gy + 9.4 * sc, tz);
+      dummy.updateMatrix();
+      tTop.setMatrixAt(tp, dummy.matrix);
+      color.setHSL(0.28 + (tp % 4) * 0.03, 0.45, 0.18 + (tp % 5) * 0.035);
+      tLow.setColorAt(tp, color);
+      tTop.setColorAt(tp, color);
+      tp++;
+    }
+    tTrunks.count = tp;
+    tLow.count = tp;
+    tTop.count = tp;
+    tTrunks.castShadow = true;
+    tLow.castShadow = true;
+    tTop.castShadow = true;
+    tTrunks.computeBoundingSphere();
+    tLow.computeBoundingSphere();
+    tTop.computeBoundingSphere();
+    group.add(tTrunks, tLow, tTop);
   } else if (track.theme === 'parking_bestia' || track.theme === 'parking_galeria') {
     // Shopping Hall / Market Facade + Tall Floodlight Masts + Parked Spectator Cars!
     const hallColor = track.theme === 'parking_bestia' ? 0x334155 : 0x263244;
@@ -2215,6 +2754,100 @@ export function buildTrackEnvironment(
       group.add(ring);
     }
   }
+
+  // 6. Rich Ambient Atmospheric Particles (water mist, snow, pollen, embers, drizzle, sunlit dust)
+  const particleCount =
+    track.theme === 'tatry_alpine' || track.theme === 'katowice_night'
+      ? 620
+      : track.theme === 'coastal_hel' || track.theme === 'mazury_lake'
+        ? 480
+        : 380;
+  const pHalfSpan = Math.min(280, Math.max(150, span * 0.35));
+  const pMinY = track.isElevatedZelbet ? 38 : 0.4;
+  const pMaxY = track.isElevatedZelbet ? 86 : 44;
+  const pPos = new Float32Array(particleCount * 3);
+  const pVel = new Float32Array(particleCount * 3);
+
+  let pColor = 0xfef3c7;
+  let pSize = 1.65;
+  let pOpacity = 0.52;
+  let vxBase = 1.8;
+  let vyBase = 0.35;
+  let vzBase = 0.9;
+
+  if (track.theme === 'coastal_hel' || track.theme === 'mazury_lake') {
+    pColor = 0xe0f2fe; // Sea mist / lake water spray
+    pSize = 2.4;
+    pOpacity = 0.44;
+    vxBase = 4.2;
+    vyBase = 0.28;
+    vzBase = 1.6;
+  } else if (track.theme === 'tatry_alpine') {
+    pColor = 0xf8fafc; // Crisp falling alpine snow
+    pSize = 2.1;
+    pOpacity = 0.72;
+    vxBase = 2.0;
+    vyBase = -4.2;
+    vzBase = 0.8;
+  } else if (track.theme === 'bieszczady') {
+    pColor = 0xfdba74; // Warm drifting autumn leaves / pollen
+    pSize = 2.0;
+    pOpacity = 0.62;
+    vxBase = 2.6;
+    vyBase = -1.6;
+    vzBase = 1.4;
+  } else if (track.theme === 'katowice_night') {
+    pColor = 0xbae6fd; // Night drizzle / neon bokeh mist
+    pSize = 1.5;
+    pOpacity = 0.46;
+    vxBase = 1.2;
+    vyBase = -7.5;
+    vzBase = 0.6;
+  } else if (track.isElevatedZelbet) {
+    pColor = 0xfbbf24; // Golden concrete dust & embers
+    pSize = 2.2;
+    pOpacity = 0.54;
+    vxBase = 2.4;
+    vyBase = 1.4;
+    vzBase = 1.1;
+  }
+
+  for (let i = 0; i < particleCount; i++) {
+    const idx = i * 3;
+    pPos[idx] = centerX + (Math.random() * 2 - 1) * pHalfSpan;
+    pPos[idx + 1] = pMinY + Math.random() * (pMaxY - pMinY);
+    pPos[idx + 2] = centerZ + (Math.random() * 2 - 1) * pHalfSpan;
+    pVel[idx] = vxBase + (Math.random() - 0.5) * 2.2;
+    pVel[idx + 1] = vyBase + (Math.random() - 0.5) * 1.1;
+    pVel[idx + 2] = vzBase + (Math.random() - 0.5) * 2.2;
+  }
+
+  const pGeo = new THREE.BufferGeometry();
+  pGeo.setAttribute('position', new THREE.BufferAttribute(pPos, 3));
+  const pTex = createSoftParticleTexture();
+  const pMat = new THREE.PointsMaterial({
+    map: pTex,
+    color: pColor,
+    size: pSize,
+    transparent: true,
+    opacity: pOpacity,
+    depthWrite: false,
+    sizeAttenuation: true,
+    blending: THREE.AdditiveBlending,
+  });
+  const pPoints = new THREE.Points(pGeo, pMat);
+  pPoints.frustumCulled = false;
+  group.add(pPoints);
+  group.userData.ambientParticles = {
+    points: pPoints,
+    velocities: pVel,
+    texture: pTex,
+    centerX,
+    centerZ,
+    halfSpan: pHalfSpan,
+    minY: pMinY,
+    maxY: pMaxY,
+  };
 
   return group;
 }

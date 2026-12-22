@@ -40,9 +40,12 @@ export type CarClass = 'gruz' | 'mid' | 'super' | 'hyper' | 'special';
 export type TrackId =
   | 'pierzchaly_ring'
   | 'hel_lagoon'
+  | 'mazury_rally'
   | 'nowa_huta_loop'
   | 'katowice_spodek'
+  | 'silesia_ring_gp'
   | 'autostrada_a4'
+  | 'bieszczady_switchbacks'
   | 'tatry_morskie'
   | 'nurburgring'
   | 'zelbet_master'
@@ -104,6 +107,7 @@ export interface GameSettings {
   softShadowsEnabled: boolean;
   ambientOcclusionEnabled: boolean;
   bloomEnabled: boolean;
+  bloomStrength: number;
   volumetricLightEnabled: boolean;
   keyBindings: Record<RebindAction, string>;
 }
@@ -346,9 +350,12 @@ export interface TrackObstacle {
 export type TrackTheme =
   | 'mountains_sowie'
   | 'coastal_hel'
+  | 'mazury_lake'
   | 'nowa_huta'
   | 'katowice_night'
+  | 'silesia_gp'
   | 'highway_a4'
+  | 'bieszczady'
   | 'tatry_alpine'
   | 'nurburgring'
   | 'zelbet_sky'
@@ -665,6 +672,7 @@ export interface MpPlayerSummary {
   ready: boolean;
   isHost: boolean;
   connected: boolean;
+  joinedAt?: number;
   lap: number;
   totalProgress: number;
   finished: boolean;
@@ -686,12 +694,14 @@ export interface MpPlayerPose {
   penaltySec: number;
   finished: boolean;
   finishTimeSec: number | null;
+  sentAtMs?: number;
 }
 
 export type MpRoomPhase = 'lobby' | 'racing' | 'finished';
 
 export interface MpRoomState {
   code: string;
+  roomName?: string;
   phase: MpRoomPhase;
   trackId: TrackId;
   hostId: string;

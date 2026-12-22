@@ -13,7 +13,7 @@ import {
   X,
 } from 'lucide-react';
 import { CAR_CATALOG, RACE_TRACK_IDS, TRACK_CATALOG } from '../game/catalog';
-import { MpConnectionStatus } from '../game/multiplayer';
+import { MpConnectionStatus, normalizeRoomSlug } from '../game/multiplayer';
 import { computeCarStats } from '../game/physics';
 import { computeCarRating, getRatingTierInfo } from '../game/rating';
 import { getAutoPresetForEvent } from '../game/progress';
@@ -30,7 +30,7 @@ interface MultiplayerModalProps {
   onClose: () => void;
   onClearError: () => void;
   onSelectCar: (carId: CarId) => void;
-  onCreateRoom: (trackId: TrackId) => void;
+  onCreateRoom: (trackId: TrackId, roomName?: string) => void;
   onJoinRoom: (code: string) => void;
   onLeaveRoom: () => void;
   onSelectTrack: (trackId: TrackId) => void;
@@ -62,6 +62,7 @@ export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
   onResetRoom,
   onUpdateNickname,
 }) => {
+  const [createRoomName, setCreateRoomName] = useState('');
   const [joinCode, setJoinCode] = useState('');
   const [createTrackId, setCreateTrackId] = useState<TrackId>(RACE_TRACK_IDS[0]);
   const [copied, setCopied] = useState(false);
@@ -99,10 +100,10 @@ export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
 
   const handleJoinSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    const clean = joinCode.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8);
-    if (clean.length !== 8) return;
+    const clean = normalizeRoomSlug(joinCode);
+    if (clean.length < 2) return;
     onClearError();
-    onJoinRoom(clean);
+    onJoinRoom(joinCode.trim());
   };
 
   const sortedStandings = room
@@ -133,7 +134,7 @@ export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
                 Tryb Multiplayer
               </h2>
               <p className="text-[11px] font-medium text-zinc-400">
-                Graj ze znajomymi na kod 8-znakowy · wybierasz auta odblokowane w kampanii
+                Supabase Realtime (Broadcast + Presence) · wpisz nazwę pokoju i ścigaj się na żywo
               </p>
             </div>
           </div>
@@ -204,6 +205,19 @@ export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
                   />
                 </label>
 
+                <label className="text-[11px] font-semibold uppercase tracking-wide text-zinc-400">
+                  Nazwa pokoju (opcjonalna — lub losowy kod)
+                  <input
+                    type="text"
+                    data-testid="mp-create-name-input"
+                    maxLength={28}
+                    value={createRoomName}
+                    onChange={(e) => setCreateRoomName(e.target.value)}
+                    placeholder="np. wieczor-drift (puste = kod losowy)"
+                    className="mt-1 w-full rounded-lg border border-zinc-700 bg-[#101319] px-3 py-2 text-sm font-semibold text-white outline-none focus:border-amber-500"
+                  />
+                </label>
+
                 <div>
                   <div className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-zinc-400">
                     Wybierz mapę wyścigu (wszystkie {RACE_TRACK_IDS.length} torów)
@@ -237,12 +251,12 @@ export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
                   disabled={status !== 'connected'}
                   onClick={() => {
                     onClearError();
-                    onCreateRoom(createTrackId);
+                    onCreateRoom(createTrackId, createRoomName.trim() || undefined);
                   }}
                   className="mt-auto flex items-center justify-center gap-2 rounded-lg bg-amber-500 px-4 py-2.5 text-sm font-black uppercase tracking-wider text-zinc-950 hover:bg-amber-400 disabled:opacity-40 transition"
                 >
                   <Crown className="h-4 w-4" />
-                  <span>Utwórz grę i wygeneruj kod</span>
+                  <span>Utwórz / Otwórz pokój</span>
                 </button>
               </div>
 
@@ -252,24 +266,22 @@ export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
                 className="flex flex-col gap-3 rounded-xl border border-zinc-800 bg-[#181c24] p-4"
               >
                 <h3 className="text-sm font-black uppercase tracking-wider text-sky-400">
-                  Dołącz kodem 8-znakowym
+                  Dołącz do pokoju
                 </h3>
                 <p className="text-xs text-zinc-400">
-                  Poproś hosta o 8-znakowy kod pokoju i wpisz go poniżej, aby wejść do wspólnego lobby.
+                  Wpisz nazwę lub kod pokoju podany przez znajomego — połączycie się bezpośrednio przez Supabase Realtime (Presence + Broadcast).
                 </p>
 
                 <label className="mt-1 text-[11px] font-semibold uppercase tracking-wide text-zinc-400">
-                  Kod pokoju (8 znaków)
+                  Nazwa lub kod pokoju
                   <input
                     type="text"
                     data-testid="mp-join-code-input"
                     value={joinCode}
-                    onChange={(e) =>
-                      setJoinCode(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8))
-                    }
-                    placeholder="np. AB7K9M2Q"
-                    maxLength={8}
-                    className="mt-1 w-full rounded-lg border border-zinc-700 bg-[#101319] px-4 py-3 text-center font-mono text-2xl font-black tracking-[0.25em] text-amber-300 outline-none focus:border-sky-400"
+                    onChange={(e) => setJoinCode(e.target.value.slice(0, 32))}
+                    placeholder="np. wieczor-drift lub AB7K9M"
+                    maxLength={32}
+                    className="mt-1 w-full rounded-lg border border-zinc-700 bg-[#101319] px-4 py-3 text-center font-mono text-xl font-black tracking-wider text-amber-300 outline-none focus:border-sky-400"
                   />
                 </label>
 
@@ -277,7 +289,7 @@ export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
                   <button
                     type="submit"
                     data-testid="mp-join-room-btn"
-                    disabled={status !== 'connected' || joinCode.length !== 8}
+                    disabled={status !== 'connected' || normalizeRoomSlug(joinCode).length < 2}
                     className="flex items-center justify-center gap-2 rounded-lg bg-sky-500 px-4 py-2.5 text-sm font-black uppercase tracking-wider text-zinc-950 hover:bg-sky-400 disabled:opacity-40 transition"
                   >
                     <Users className="h-4 w-4" />
@@ -337,13 +349,13 @@ export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
                 <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-500/40 bg-[#1b1f29] px-4 py-3">
                   <div>
                     <div className="text-[10px] font-bold uppercase tracking-widest text-amber-400">
-                      Kod pokoju (podaj znajomym)
+                      Pokój Realtime (podaj znajomym)
                     </div>
                     <div
                       data-testid="mp-room-code"
-                      className="font-mono text-3xl font-black tracking-[0.25em] text-white"
+                      className="font-mono text-2xl sm:text-3xl font-black tracking-wider text-white break-all"
                     >
-                      {room.code}
+                      {room.roomName || room.code}
                     </div>
                   </div>
                   <div className="flex items-center gap-2">

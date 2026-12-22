@@ -347,6 +347,13 @@ export function findClosestOnTrack(
   };
 }
 
+export const PARKING_BESTIA_LOT_BOUNDS = {
+  minX: -168,
+  maxX: 188,
+  minZ: -204,
+  maxZ: 26,
+} as const;
+
 export function isWetAsphaltZone(track: TrackDefinition, sampleT: number): boolean {
   if (track.eventType !== 'race') return false;
   if (track.theme === 'nurburgring') {
@@ -354,6 +361,12 @@ export function isWetAsphaltZone(track: TrackDefinition, sampleT: number): boole
   }
   if (track.theme === 'coastal_hel') {
     return (sampleT > 0.48 && sampleT < 0.56);
+  }
+  if (track.theme === 'mazury_lake') {
+    return (sampleT > 0.18 && sampleT < 0.27) || (sampleT > 0.62 && sampleT < 0.70);
+  }
+  if (track.theme === 'bieszczady') {
+    return sampleT > 0.44 && sampleT < 0.53;
   }
   if (track.theme === 'katowice_night') {
     return (sampleT > 0.22 && sampleT < 0.29) || (sampleT > 0.78 && sampleT < 0.84);
@@ -369,6 +382,19 @@ export function getSurfaceForWheel(
   hintIndex: number,
 ): { surface: SurfaceType; offTrackWheel: boolean; absLateral: number; lateralOffset: number } {
   const info = findClosestOnTrack(spline, wx, wz, track.isElevatedZelbet, hintIndex);
+  if (track.id === 'parking_bestia_home') {
+    const insideLot =
+      wx >= PARKING_BESTIA_LOT_BOUNDS.minX &&
+      wx <= PARKING_BESTIA_LOT_BOUNDS.maxX &&
+      wz >= PARKING_BESTIA_LOT_BOUNDS.minZ &&
+      wz <= PARKING_BESTIA_LOT_BOUNDS.maxZ;
+    return {
+      surface: 'dry_asphalt',
+      offTrackWheel: !insideLot,
+      absLateral: info.absLateral,
+      lateralOffset: info.lateralOffset,
+    };
+  }
   const curbTolerance = spline.halfWidth + 0.55;
   if (info.absLateral <= curbTolerance) {
     if (track.isElevatedZelbet) {
