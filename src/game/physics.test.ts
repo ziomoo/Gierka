@@ -2227,3 +2227,290 @@ test('Going off-track during a race adds +2s time penalty after 0.75s with coold
   assert.equal(dCar.penaltySec, 0, 'Drift arenas must not issue off-track excursion time penalties');
 });
 
+test('Realistic lateral weight transfer loads the outside wheels during a right-hand turn', () => {
+  const flatTrack = {
+    ...TRACK_CATALOG.parking_galeria,
+    roadWidth: 200,
+    obstacles: [],
+    controlPoints: [
+      { x: 0, y: 0, z: 0 },
+      { x: 400, y: 0, z: 0 },
+      { x: 800, y: 0, z: 0 },
+      { x: 800, y: 0, z: 400 },
+      { x: 400, y: 0, z: 400 },
+      { x: 0, y: 0, z: 400 },
+    ],
+  };
+  const spline = buildTrackSpline(flatTrack);
+  const stats = computeCarStats('golf_5_gti', createEmptyBuild('FWD'), 'sandbox', DEFAULT_GIERKOWOZ_SANDBOX);
+  const car = createInitialVehicleState(spline, stats);
+  car.vx = Math.cos(car.heading) * 20;
+  car.vz = Math.sin(car.heading) * 20;
+  car.gear = 2;
+
+  for (let i = 0; i < Math.round(0.7 / FIXED_PHYSICS_DT); i++) {
+    stepVehiclePhysics(car, stats, { ...emptyInputs, throttle: 0.5, steer: 0.85 }, flatTrack, spline, 'auto', 'race', FIXED_PHYSICS_DT, i * FIXED_PHYSICS_DT, false);
+  }
+  const [fzFL, fzFR, fzRL, fzRR] = car.wheelLoads;
+  assert.ok(fzFL > fzFR * 1.4, `Right turn must load outside FL (${Math.round(fzFL)}N) > inside FR (${Math.round(fzFR)}N)`);
+  assert.ok(fzRL > fzRR * 1.4, `Right turn must load outside RL (${Math.round(fzRL)}N) > inside RR (${Math.round(fzRR)}N)`);
+});
+
+test('FWD exhibits power understeer, crisp lift-off oversteer, handbrake drift pull-through, and no RWD gas donut', () => {
+  const flatTrack = {
+    ...TRACK_CATALOG.parking_galeria,
+    roadWidth: 220,
+    obstacles: [],
+    controlPoints: [
+      { x: 0, y: 0, z: 0 },
+      { x: 400, y: 0, z: 0 },
+      { x: 800, y: 0, z: 0 },
+      { x: 800, y: 0, z: 400 },
+      { x: 400, y: 0, z: 400 },
+      { x: 0, y: 0, z: 400 },
+    ],
+  };
+  const spline = buildTrackSpline(flatTrack);
+  const stats = computeCarStats('golf_5_gti', createEmptyBuild('FWD'), 'sandbox', DEFAULT_GIERKOWOZ_SANDBOX);
+  const slipDegOf = (c: typeof carGas) => {
+    const f = c.vx * Math.cos(c.heading) + c.vz * Math.sin(c.heading);
+    const l = -c.vx * Math.sin(c.heading) + c.vz * Math.cos(c.heading);
+    return Math.abs((Math.atan2(l, Math.abs(f) + 0.1) * 180) / Math.PI);
+  };
+
+  // 1) Full throttle understeer vs lift-off oversteer rotation
+  const carGas = createInitialVehicleState(spline, stats);
+  const carLift = createInitialVehicleState(spline, stats);
+  for (const c of [carGas, carLift]) {
+    c.vx = Math.cos(c.heading) * 18;
+    c.vz = Math.sin(c.heading) * 18;
+    c.gear = 2;
+  }
+  const h0 = carGas.heading;
+  for (let i = 0; i < Math.round(1.0 / FIXED_PHYSICS_DT); i++) {
+    stepVehiclePhysics(carGas, stats, { ...emptyInputs, throttle: 1, steer: 0.8 }, flatTrack, spline, 'auto', 'drift', FIXED_PHYSICS_DT, i * FIXED_PHYSICS_DT, false);
+    stepVehiclePhysics(carLift, stats, { ...emptyInputs, throttle: 0, steer: 0.8 }, flatTrack, spline, 'auto', 'drift', FIXED_PHYSICS_DT, i * FIXED_PHYSICS_DT, false);
+  }
+  const gasTurn = (carGas.heading - h0) * (180 / Math.PI);
+  const liftTurn = (carLift.heading - h0) * (180 / Math.PI);
+  assert.ok(liftTurn > gasTurn + 8, `FWD lift-off oversteer (${liftTurn.toFixed(1)}°) must rotate sharper than full-throttle (${gasTurn.toFixed(1)}°)`);
+
+  // 2) Handbrake initiates real FWD drift, then countersteer + throttle pulls straight out cleanly
+  const carHb = createInitialVehicleState(spline, stats);
+  carHb.vx = Math.cos(carHb.heading) * 18;
+  carHb.vz = Math.sin(carHb.heading) * 18;
+  carHb.gear = 2;
+  let peakHbSlip = 0;
+  for (let i = 0; i < Math.round(1.5 / FIXED_PHYSICS_DT); i++) {
+    const t = i * FIXED_PHYSICS_DT;
+    stepVehiclePhysics(
+      carHb,
+      stats,
+      t < 0.45
+        ? { ...emptyInputs, throttle: 0, steer: 0.85, handbrake: true }
+        : { ...emptyInputs, throttle: 0.85, steer: -0.45, handbrake: false },
+      flatTrack,
+      spline,
+      'auto',
+      'drift',
+      FIXED_PHYSICS_DT,
+      t,
+      false,
+    );
+    peakHbSlip = Math.max(peakHbSlip, slipDegOf(carHb));
+  }
+  assert.ok(peakHbSlip >= 22, `FWD handbrake must kick out rear (>=22°), got ${peakHbSlip.toFixed(1)}°`);
+  assert.ok(slipDegOf(carHb) < 10, `FWD countersteer + gas must pull car straight out (<10°), got ${slipDegOf(carHb).toFixed(1)}°`);
+  assert.ok(Math.hypot(carHb.vx, carHb.vz) * 3.6 > 45, 'FWD pull-through must retain exit speed (>45 km/h)');
+
+  // 3) Standstill gas + steer on FWD pulls forward cleanly (no sustained RWD burnout donut!)
+  const carStart = createInitialVehicleState(spline, stats);
+  for (let i = 0; i < Math.round(2.0 / FIXED_PHYSICS_DT); i++) {
+    stepVehiclePhysics(carStart, stats, { ...emptyInputs, throttle: 1, steer: 1 }, flatTrack, spline, 'auto', 'drift', FIXED_PHYSICS_DT, i * FIXED_PHYSICS_DT, false);
+  }
+  assert.ok(slipDegOf(carStart) < 10, `FWD standstill gas+steer must stay composed (<10° slip), got ${slipDegOf(carStart).toFixed(1)}°`);
+});
+
+test('AWD beats FWD and RWD on launch traction and decouples center diff on handbrake for fast 4-wheel drift exits', () => {
+  const flatTrack = {
+    ...TRACK_CATALOG.parking_galeria,
+    roadWidth: 220,
+    obstacles: [],
+    controlPoints: [
+      { x: 0, y: 0, z: 0 },
+      { x: 400, y: 0, z: 0 },
+      { x: 800, y: 0, z: 0 },
+      { x: 800, y: 0, z: 400 },
+      { x: 400, y: 0, z: 400 },
+      { x: 0, y: 0, z: 400 },
+    ],
+  };
+  const spline = buildTrackSpline(flatTrack);
+  const common = { ...DEFAULT_GIERKOWOZ_SANDBOX, horsepower: 420, torqueNm: 540 };
+  const speedAfterLaunch = (dt: 'FWD' | 'RWD' | 'AWD') => {
+    const st = computeCarStats('golf_5_gti', createEmptyBuild(dt), 'sandbox', common);
+    const c = createInitialVehicleState(spline, st);
+    for (let i = 0; i < Math.round(1.5 / FIXED_PHYSICS_DT); i++) {
+      stepVehiclePhysics(c, st, { ...emptyInputs, throttle: 1 }, flatTrack, spline, 'auto', 'race', FIXED_PHYSICS_DT, i * FIXED_PHYSICS_DT, false);
+    }
+    return Math.hypot(c.vx, c.vz) * 3.6;
+  };
+  const fwdSpd = speedAfterLaunch('FWD');
+  const rwdSpd = speedAfterLaunch('RWD');
+  const awdSpd = speedAfterLaunch('AWD');
+  assert.ok(rwdSpd > fwdSpd, `RWD launch (${rwdSpd.toFixed(1)}) should out-accelerate FWD (${fwdSpd.toFixed(1)}) under weight transfer`);
+  assert.ok(awdSpd > rwdSpd, `AWD launch (${awdSpd.toFixed(1)}) should beat RWD (${rwdSpd.toFixed(1)}) with 4-wheel traction`);
+
+  // Handbrake decoupling initiates a clean 4-wheel drift, then exits faster than RWD
+  const driftHb = (dt: 'AWD' | 'RWD', counterSteer: number) => {
+    const st = computeCarStats('golf_5_gti', createEmptyBuild(dt), 'sandbox', common);
+    const c = createInitialVehicleState(spline, st);
+    c.vx = Math.cos(c.heading) * 18;
+    c.vz = Math.sin(c.heading) * 18;
+    c.gear = 2;
+    let peakSlip = 0;
+    for (let i = 0; i < Math.round(1.4 / FIXED_PHYSICS_DT); i++) {
+      const t = i * FIXED_PHYSICS_DT;
+      stepVehiclePhysics(
+        c,
+        st,
+        t < 0.45
+          ? { ...emptyInputs, throttle: 0, steer: 0.85, handbrake: true }
+          : { ...emptyInputs, throttle: 0.9, steer: counterSteer, handbrake: false },
+        flatTrack,
+        spline,
+        'auto',
+        'drift',
+        FIXED_PHYSICS_DT,
+        t,
+        false,
+      );
+      const f = c.vx * Math.cos(c.heading) + c.vz * Math.sin(c.heading);
+      const l = -c.vx * Math.sin(c.heading) + c.vz * Math.cos(c.heading);
+      peakSlip = Math.max(peakSlip, Math.abs((Math.atan2(l, Math.abs(f) + 0.1) * 180) / Math.PI));
+    }
+    return { peakSlip, exitSpd: Math.hypot(c.vx, c.vz) * 3.6 };
+  };
+  const awdDrift = driftHb('AWD', -0.35);
+  const rwdDrift = driftHb('RWD', -0.45);
+  assert.ok(awdDrift.peakSlip >= 28, `AWD handbrake decouple must initiate drift (>=28°), got ${awdDrift.peakSlip.toFixed(1)}°`);
+  assert.ok(awdDrift.exitSpd > rwdDrift.exitSpd, `AWD drift exit (${awdDrift.exitSpd.toFixed(1)} km/h) should be faster than RWD (${rwdDrift.exitSpd.toFixed(1)} km/h)`);
+});
+
+test('RWD performs authentic tight parking-lot donuts (bączki) on drift preset without handbrake', () => {
+  const flatTrack = {
+    ...TRACK_CATALOG.parking_bestia_home,
+    obstacles: [],
+  };
+  const spline = buildTrackSpline(flatTrack);
+  const rwdStats = computeCarStats('bmw_e39', createEmptyBuild('RWD'), 'sandbox', DEFAULT_GIERKOWOZ_SANDBOX);
+  const car = createInitialVehicleState(spline, rwdStats);
+  const h0 = car.heading;
+  let peakSlip = 0;
+  for (let i = 0; i < Math.round(2.4 / FIXED_PHYSICS_DT); i++) {
+    stepVehiclePhysics(
+      car,
+      rwdStats,
+      { ...emptyInputs, throttle: 1, steer: 1 },
+      flatTrack,
+      spline,
+      'auto',
+      'drift',
+      FIXED_PHYSICS_DT,
+      i * FIXED_PHYSICS_DT,
+      false,
+    );
+    const f = car.vx * Math.cos(car.heading) + car.vz * Math.sin(car.heading);
+    const l = -car.vx * Math.sin(car.heading) + car.vz * Math.cos(car.heading);
+    peakSlip = Math.max(peakSlip, Math.abs((Math.atan2(l, Math.abs(f) + 0.1) * 180) / Math.PI));
+  }
+  const totalRotationDeg = Math.abs((car.heading - h0) * (180 / Math.PI));
+  assert.ok(totalRotationDeg >= 120, `RWD donut should rotate freely (>=120° in 2.4s), got ${totalRotationDeg.toFixed(1)}°`);
+  assert.ok(peakSlip >= 22, `RWD donut should kick out rear (>=22° slip), got ${peakSlip.toFixed(1)}°`);
+});
+
+test('Holding steering and hitting full throttle never snaps front wheels straight across FWD, RWD, and AWD', () => {
+  const flatTrack = {
+    ...TRACK_CATALOG.parking_galeria,
+    roadWidth: 220,
+    obstacles: [],
+    controlPoints: [
+      { x: 0, y: 0, z: 0 },
+      { x: 400, y: 0, z: 0 },
+      { x: 800, y: 0, z: 0 },
+      { x: 800, y: 0, z: 400 },
+      { x: 400, y: 0, z: 400 },
+      { x: 0, y: 0, z: 400 },
+    ],
+  };
+  const spline = buildTrackSpline(flatTrack);
+
+  for (const [id, dt, preset] of [
+    ['golf_5_gti', 'FWD', 'race'],
+    ['bmw_e39', 'RWD', 'drift'],
+    ['golf_5_gti', 'AWD', 'drift'],
+  ] as const) {
+    const stats = computeCarStats(id, createEmptyBuild(dt), 'sandbox', DEFAULT_GIERKOWOZ_SANDBOX);
+    const car = createInitialVehicleState(spline, stats);
+    car.vx = Math.cos(car.heading) * 18;
+    car.vz = Math.sin(car.heading) * 18;
+    car.gear = 2;
+
+    let maxDeg = 0;
+    let minDegAfterRamp = Infinity;
+    for (let i = 0; i < Math.round(2.4 / FIXED_PHYSICS_DT); i++) {
+      const t = i * FIXED_PHYSICS_DT;
+      const throttle = t < 0.7 ? 0 : 1;
+      stepVehiclePhysics(car, stats, { ...emptyInputs, throttle, steer: 1 }, flatTrack, spline, 'auto', preset, FIXED_PHYSICS_DT, t, false);
+      const deg = (car.wheelSteerAngle * 180) / Math.PI;
+      if (t >= 0.3) {
+        maxDeg = Math.max(maxDeg, deg);
+        minDegAfterRamp = Math.min(minDegAfterRamp, deg);
+      }
+    }
+    assert.ok(minDegAfterRamp >= 28, `${id} ${dt} (${preset}) front wheels must stay visibly turned (>=28°), dropped to ${minDegAfterRamp.toFixed(1)}°`);
+    assert.ok(maxDeg - minDegAfterRamp <= 8, `${id} ${dt} (${preset}) front wheels must not snap straight on gas (range ${minDegAfterRamp.toFixed(1)}°..${maxDeg.toFixed(1)}°)`);
+  }
+});
+
+test('RWD full throttle sustains a deeper drift angle on countersteer instead of straightening out', () => {
+  const flatTrack = {
+    ...TRACK_CATALOG.parking_galeria,
+    roadWidth: 220,
+    obstacles: [],
+    controlPoints: [
+      { x: 0, y: 0, z: 0 },
+      { x: 400, y: 0, z: 0 },
+      { x: 800, y: 0, z: 0 },
+      { x: 800, y: 0, z: 400 },
+      { x: 400, y: 0, z: 400 },
+      { x: 0, y: 0, z: 400 },
+    ],
+  };
+  const spline = buildTrackSpline(flatTrack);
+  const runDrift = (throttleAfterInit: number) => {
+    const stats = computeCarStats('bmw_e39', createEmptyBuild('RWD'), 'sandbox', DEFAULT_GIERKOWOZ_SANDBOX);
+    const car = createInitialVehicleState(spline, stats);
+    car.vx = Math.cos(car.heading) * (65 / 3.6);
+    car.vz = Math.sin(car.heading) * (65 / 3.6);
+    car.gear = 2;
+    for (let i = 0; i < Math.round(2.05 / FIXED_PHYSICS_DT); i++) {
+      const t = i * FIXED_PHYSICS_DT;
+      const inp =
+        t < 0.45
+          ? { ...emptyInputs, throttle: 0.3, steer: 0.85, handbrake: true }
+          : { ...emptyInputs, throttle: throttleAfterInit, steer: -0.5, handbrake: false };
+      stepVehiclePhysics(car, stats, inp, flatTrack, spline, 'auto', 'drift', FIXED_PHYSICS_DT, t, false);
+    }
+    const f = car.vx * Math.cos(car.heading) + car.vz * Math.sin(car.heading);
+    const l = -car.vx * Math.sin(car.heading) + car.vz * Math.cos(car.heading);
+    return Math.abs((Math.atan2(l, Math.abs(f) + 0.1) * 180) / Math.PI);
+  };
+
+  const endSlipHalfGas = runDrift(0.5);
+  const endSlipFullGas = runDrift(1.0);
+  const endSlipOffGas = runDrift(0);
+  assert.ok(endSlipFullGas >= 28 && endSlipFullGas <= 68, `RWD full throttle should sustain 28°-68° drift, got ${endSlipFullGas.toFixed(1)}°`);
+  assert.ok(endSlipFullGas > endSlipHalfGas + 15, `Full gas (${endSlipFullGas.toFixed(1)}°) should stay significantly more sideways than half gas (${endSlipHalfGas.toFixed(1)}°)`);
+  assert.ok(endSlipOffGas < 15, `Off gas should recover grip and straighten (<15°), got ${endSlipOffGas.toFixed(1)}°`);
+});

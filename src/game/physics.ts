@@ -479,6 +479,129 @@ function pacejkaLateralForce(
   return D * Math.sin(C * Math.atan(bx - E * (bx - atanBx)));
 }
 
+/**
+ * Non-linear tire load sensitivity: real pneumatic tires lose effective friction
+ * coefficient as vertical load increases (contact-patch rubber shear saturation).
+ * This makes lateral & longitudinal weight transfer genuinely shift axle balance.
+ */
+function applyTireLoadSensitivity(
+  mu0: number,
+  fzN: number,
+  fzNomN: number,
+  sensitivity: number,
+): number {
+  const loadDelta = Math.max(-0.85, Math.min(2.2, (fzN - fzNomN) / Math.max(100, fzNomN)));
+  return mu0 * Math.max(0.68, Math.min(1.16, 1 - sensitivity * loadDelta));
+}
+
+/**
+ * True per-wheel combined-slip friction ellipse: lateral tire force smoothly
+ * sheds capacity as longitudinal force (power, engine braking, service brake,
+ * or handbrake lockup) approaches the wheel's traction limit.
+ */
+function pacejkaCombinedSlip(
+  alphaRad: number,
+  fzN: number,
+  muLat: number,
+  B: number,
+  C: number,
+  E: number,
+  fxN: number,
+  maxFxN: number,
+  minHeadroom = 0.22,
+): number {
+  const util = Math.min(0.985, Math.abs(fxN) / Math.max(100, maxFxN));
+  const latHeadroom = Math.sqrt(Math.max(minHeadroom * minHeadroom, 1 - util * util));
+  return pacejkaLateralForce(alphaRad, fzN, muLat, B, C, E) * latHeadroom;
+}
+
+interface DrivetrainDynamicsConfig {
+  frontShare: number;
+  rearShare: number;
+  frontRollCouple: number;
+  lsdLockAccel: number;
+  lsdLockDecel: number;
+  centerDiffLocked: boolean;
+}
+
+/**
+ * Models real-world torque distribution and differential locking for FWD, RWD, and AWD:
+ * - FWD: 100% front driven, helical/Torsen-style mild accel lock, stiffer front roll couple
+ * - RWD: 100% rear driven, 1.5-way sports LSD (race) or 2-way/welded LSD (drift)
+ * - AWD: dynamic center differential shifting torque forward on rear slip,
+ *        plus WRC/DCCD-style center-diff decoupling when pulling the handbrake
+ */
+function computeDrivetrainDynamics(
+  drivetrain: 'FWD' | 'RWD' | 'AWD',
+  presetType: BuildPresetType,
+  handbrake: boolean,
+  rearUtilization: number,
+  throttle: number,
+): DrivetrainDynamicsConfig {
+  const isDriftPreset = presetType === 'drift';
+  if (drivetrain === 'FWD') {
+    return {
+      frontShare: 1.0,
+      rearShare: 0.0,
+      frontRollCouple: isDriftPreset ? 0.49 : 0.56,
+      lsdLockAccel: isDriftPreset ? 0.44 : 0.28,
+      lsdLockDecel: 0.14,
+      centerDiffLocked: false,
+    };
+  }
+  if (drivetrain === 'RWD') {
+    return {
+      frontShare: 0.0,
+      rearShare: 1.0,
+      frontRollCouple: isDriftPreset ? 0.47 : 0.52,
+      lsdLockAccel: isDriftPreset ? 0.88 : 0.36,
+      lsdLockDecel: isDriftPreset ? 0.62 : 0.22,
+      centerDiffLocked: false,
+    };
+  }
+  // AWD: dynamic center diff transfers torque forward as rear axle saturates under power,
+  // and decouples on handbrake so rear locks cleanly without stalling the front axle.
+  const baseFront = isDriftPreset ? 0.26 : 0.36;
+  const maxFront = isDriftPreset ? 0.46 : 0.54;
+  const slipTransfer = smoothstep(0.28, 0.95, rearUtilization) * smoothstep(0.15, 0.85, throttle);
+  const frontShare = handbrake
+    ? 0.92
+    : baseFront + (maxFront - baseFront) * slipTransfer;
+  return {
+    frontShare,
+    rearShare: 1 - frontShare,
+    frontRollCouple: isDriftPreset ? 0.48 : 0.52,
+    lsdLockAccel: isDriftPreset ? 0.68 : 0.38,
+    lsdLockDecel: isDriftPreset ? 0.34 : 0.20,
+    centerDiffLocked: !handbrake && slipTransfer > 0.2,
+  };
+}
+
+/**
+ * Splits an axle's longitudinal drive/engine-brake command between Left and Right wheels
+ * using an authentic open-to-LSD interpolation. Loaded outside wheels receive more torque
+ * as lockRatio increases, creating real differential yaw moments on corner exit and drift.
+ */
+function distributeAxleForcePerWheel(
+  fxCmd: number,
+  capL: number,
+  capR: number,
+  lockRatio: number,
+): [number, number] {
+  const safeCapL = Math.max(50, capL);
+  const safeCapR = Math.max(50, capR);
+  const minCap = Math.min(safeCapL, safeCapR);
+  const totalCap = safeCapL + safeCapR;
+  const fxOpen = Math.max(-minCap, Math.min(minCap, fxCmd * 0.5));
+  const fxLockL = Math.max(-safeCapL, Math.min(safeCapL, fxCmd * (safeCapL / totalCap)));
+  const fxLockR = Math.max(-safeCapR, Math.min(safeCapR, fxCmd * (safeCapR / totalCap)));
+  const lock = Math.max(0, Math.min(1, lockRatio));
+  return [
+    fxOpen + (fxLockL - fxOpen) * lock,
+    fxOpen + (fxLockR - fxOpen) * lock,
+  ];
+}
+
 export function getGearMaxSpeedMs(stats: ComputedCarStats, gear: number): number {
   const overdriveTopMs = (stats.maxSpeedKmh / 3.6) * 1.2;
   const topGearRatio = stats.gearRatios[6] || 0.65;
@@ -809,7 +932,14 @@ export function stepVehiclePhysics(
   const gearMaxMs = stats.isElectric
     ? (stats.maxSpeedKmh / 3.6) * (state.gear === -1 ? 0.25 : 1.05)
     : getGearMaxSpeedMs(stats, state.gear);
-  const speedRatioInGear = gearMaxMs > 0 ? Math.abs(forwardSpeed) / gearMaxMs : 0;
+  const absPreSlipRpm = totalSpeed > 2.5 ? Math.abs(Math.atan2(lateralSpeed, Math.abs(forwardSpeed) + 0.35)) : 0;
+  // In an active RWD drift on throttle, rear wheels are still spinning near total ground speed
+  // so auto/manual RPM does not collapse toward idle just because cos(slip) shrinks forwardSpeed.
+  const driftWheelSpeedMs =
+    presetType === 'drift' && stats.drivetrain === 'RWD' && inputs.throttle > 0.25 && absPreSlipRpm > 0.38
+      ? Math.max(Math.abs(forwardSpeed), totalSpeed * (0.58 + 0.30 * smoothstep(0.3, 1.0, inputs.throttle)))
+      : Math.abs(forwardSpeed);
+  const speedRatioInGear = gearMaxMs > 0 ? driftWheelSpeedMs / gearMaxMs : 0;
   const wheelDrivenRpm = stats.isElectric
     ? Math.min(stats.redlineRpm, speedRatioInGear * stats.redlineRpm)
     : stats.idleRpm + speedRatioInGear * (stats.redlineRpm - stats.idleRpm);
@@ -886,13 +1016,38 @@ export function stepVehiclePhysics(
 
   const totalWeightN = safeMass * 9.81;
   const aeroDownforceN = 0.5 * 1.225 * (stats.aeroDownforce * 0.42) * forwardSpeed * Math.abs(forwardSpeed);
+
+  // Instantaneous throttle lift/brake anticipation mixed with smoothed chassis accel
+  // so lift-off oversteer and trail-braking nose dive bite immediately like a real chassis.
+  const preDriveEstimate =
+    inputs.throttle > 0.05
+      ? Math.min(9.5, (stats.torqueNm * 2.2 * inputs.throttle) / safeMass)
+      : inputs.brake > 0.05 && Math.abs(forwardSpeed) > 1.0
+        ? -Math.min(11.0, 10.6 * stats.brakeForce * inputs.brake * Math.sign(forwardSpeed))
+        : forwardSpeed > 3.0
+          ? -Math.min(2.6, 0.32 * (state.gear > 0 ? Math.max(1, 5 - state.gear * 0.6) : 1))
+          : 0;
+  const effectiveLongAccel = state.longAccelSmooth * 0.68 + preDriveEstimate * 0.32;
+
+  const isDriftPreset = presetType === 'drift';
+  const preSlipRad = totalSpeed > 2.0 ? Math.atan2(lateralSpeed, Math.abs(forwardSpeed) + 0.35) : 0;
+  const preDtCfg = computeDrivetrainDynamics(
+    stats.drivetrain,
+    presetType,
+    inputs.handbrake,
+    Math.min(1, state.wheelSpinRatio + Math.abs(preSlipRad) * 0.8),
+    inputs.throttle,
+  );
+  const frontRollCouple = preDtCfg.frontRollCouple;
+  const rearRollCouple = 1 - frontRollCouple;
+
   const weightTransferLongN = Math.max(
-    -0.24 * totalWeightN,
-    Math.min(0.24 * totalWeightN, (safeMass * state.longAccelSmooth * stats.cgHeight) / wheelBase),
+    -0.28 * totalWeightN,
+    Math.min(0.28 * totalWeightN, (safeMass * effectiveLongAccel * stats.cgHeight) / wheelBase),
   );
   const weightTransferLatN = Math.max(
-    -0.26 * totalWeightN,
-    Math.min(0.26 * totalWeightN, (safeMass * state.latAccelSmooth * stats.cgHeight) / trackWidth),
+    -0.28 * totalWeightN,
+    Math.min(0.28 * totalWeightN, (safeMass * state.latAccelSmooth * stats.cgHeight) / trackWidth),
   );
 
   const fzFrontAxle = Math.max(0.14 * totalWeightN, totalWeightN * stats.frontWeightDist - weightTransferLongN + 0.42 * aeroDownforceN);
@@ -900,14 +1055,18 @@ export function stepVehiclePhysics(
 
   const suspLoadScale = Math.max(0.84, Math.min(1.16, 1 - state.suspensionOffset * 1.5));
   const minWheelN = 0.05 * totalWeightN;
-  const fzFL = Math.max(minWheelN, (fzFrontAxle * 0.5 - weightTransferLatN * 0.52) * suspLoadScale);
-  const fzFR = Math.max(minWheelN, (fzFrontAxle * 0.5 + weightTransferLatN * 0.52) * suspLoadScale);
-  const fzRL = Math.max(minWheelN, (fzRearAxle * 0.5 - weightTransferLatN * 0.48) * suspLoadScale);
-  const fzRR = Math.max(minWheelN, (fzRearAxle * 0.5 + weightTransferLatN * 0.48) * suspLoadScale);
+  // Coordinate frame: right = (-sin h, cos h). Turning RIGHT gives aLat > 0, so inertia
+  // loads the LEFT (outside) wheels (+weightTransferLatN) and unloads the RIGHT (inside) wheels!
+  const fzFL = Math.max(minWheelN, (fzFrontAxle * 0.5 + weightTransferLatN * frontRollCouple) * suspLoadScale);
+  const fzFR = Math.max(minWheelN, (fzFrontAxle * 0.5 - weightTransferLatN * frontRollCouple) * suspLoadScale);
+  const fzRL = Math.max(minWheelN, (fzRearAxle * 0.5 + weightTransferLatN * rearRollCouple) * suspLoadScale);
+  const fzRR = Math.max(minWheelN, (fzRearAxle * 0.5 - weightTransferLatN * rearRollCouple) * suspLoadScale);
   state.wheelLoads = [fzFL, fzFR, fzRL, fzRR];
 
   const fzFront = fzFL + fzFR;
   const fzRear = fzRL + fzRR;
+  const fzNomFront = totalWeightN * stats.frontWeightDist * 0.5;
+  const fzNomRear = totalWeightN * (1 - stats.frontWeightDist) * 0.5;
 
   // Per-wheel surface mu averaged cleanly per axle (with offroad_specialist XP perk boost on wet/off-road)
   const offroadBonus = stats.offroadGripMult ?? 1.0;
@@ -921,7 +1080,10 @@ export function stepVehiclePhysics(
 
   const modeGripMult = presetType === 'race' ? 1.18 : 1.06;
   const baseMu = stats.grip * modeGripMult;
-  const isDriftSetup = presetType === 'drift' && stats.drivetrain !== 'FWD';
+  // Authentic drift setup works for ALL drivetrains (FWD uses handbrake + lift-off + front pull-through!)
+  const isDriftSetup = isDriftPreset;
+  const isRearBiasedDrift = isDriftPreset && stats.drivetrain !== 'FWD';
+  const tireLoadSensitivity = isDriftPreset ? 0.10 : 0.115;
 
   // Engine torque curve + drivetrain + clutch + rev limiter
   const pedalClutch = transmissionMode === 'manual' && inputs.clutch;
@@ -953,7 +1115,7 @@ export function stepVehiclePhysics(
       forwardSpeed > vMaxCapMs * 0.9
         ? Math.max(0, 1 - (forwardSpeed - vMaxCapMs * 0.9) / (vMaxCapMs * 0.12))
         : 1.0;
-    const clutchDumpMult = clutchKickAny ? 1 + Math.min(1, state.clutchSlip) * 0.52 * smoothstep(0.2, 0.8, inputs.throttle) : 1.0;
+    const clutchDumpMult = clutchKickAny ? 1 + Math.min(1, state.clutchSlip) * 0.56 * smoothstep(0.2, 0.8, inputs.throttle) : 1.0;
     const wheelForcePeakN =
       (stats.torqueNm * torqueBand * turboSpool * gearRatio * stats.finalDrive * 1.02 * clutchDumpMult) / wheelR;
 
@@ -979,63 +1141,95 @@ export function stepVehiclePhysics(
   const tireLongMult = stats.tireLongMult ?? 1.0;
   const tireLatMult = stats.tireLateralMult ?? 1.0;
 
-  // Smooth rear tire grip recovery filter (RWD throttle naturally loosens the rear in both race & drift!)
-  const preSlipRad = totalSpeed > 2.5 ? Math.atan2(lateralSpeed, Math.abs(forwardSpeed) + 0.35) : 0;
+  // Smooth rear tire static-to-kinetic grip filter (thermal/slip drop under lockup, clutch-kick, or RWD throttle)
   const rwdThrottleSlip =
     stats.drivetrain === 'RWD'
-      ? smoothstep(0.35, 0.95, inputs.throttle) *
-        (isDriftSetup ? 0.85 : 0.42) *
-        Math.max(0.24, smoothstep(0.05, 0.45, Math.abs(inputs.steer)) + smoothstep(0.1, 0.35, Math.abs(preSlipRad)))
+      ? smoothstep(0.32, 0.95, inputs.throttle) *
+        (isRearBiasedDrift ? 0.88 : 0.44) *
+        Math.min(1, Math.max(0.24, smoothstep(0.05, 0.45, Math.abs(inputs.steer)) + smoothstep(0.1, 0.35, Math.abs(preSlipRad))))
       : 0;
   const slipDemand = inputs.handbrake
     ? 1.0
-    : Math.max(
-        clutchKickPower * 0.82,
-        smoothstep(0.14, 0.42, Math.abs(preSlipRad)) * (isDriftSetup ? 0.92 : stats.drivetrain === 'RWD' ? 0.46 : 0.32),
-        rwdThrottleSlip,
+    : Math.min(
+        1,
+        Math.max(
+          clutchKickPower * 0.86,
+          smoothstep(0.14, 0.42, Math.abs(preSlipRad)) *
+            (isRearBiasedDrift ? 0.90 : stats.drivetrain === 'RWD' ? 0.48 : stats.drivetrain === 'AWD' ? 0.42 : 0.28),
+          rwdThrottleSlip,
+        ),
       );
-  const minRearRecovery = isDriftSetup ? 0.84 : stats.drivetrain === 'RWD' ? 0.89 : 0.93;
+  const minRearRecovery = isRearBiasedDrift
+    ? stats.drivetrain === 'AWD' ? 0.86 : 0.81
+    : stats.drivetrain === 'RWD'
+      ? 0.87
+      : 0.91;
   const targetRearRecovery = 1.0 - (1.0 - minRearRecovery) * slipDemand;
-  const recRate = targetRearRecovery < state.rearGripRecovery ? 3.8 : 2.8;
+  const recRate = targetRearRecovery < state.rearGripRecovery ? 4.4 : 3.0;
   state.rearGripRecovery += (targetRearRecovery - state.rearGripRecovery) * Math.min(1, dt * recRate);
 
-  // Realistic street/race balance:
-  // RWD stays lively and rotates naturally under throttle instead of snapping straight like FWD.
-  const frontAxleBias = isDriftSetup ? 1.03 : 1.03;
-  const rearAxleBias = isDriftSetup ? 0.94 : stats.drivetrain === 'RWD' ? 0.98 : 1.06;
+  // Authentic balance: FWD stays front-secure unless lifting off / pulling handbrake;
+  // RWD rotates freely under throttle (drift) or stays composed with gentle power-out (race);
+  // AWD bridges both with dynamic center-diff pull.
+  const frontAxleBias = stats.drivetrain === 'FWD' ? 1.03 : isRearBiasedDrift ? 1.04 : 1.02;
+  const rearAxleBias =
+    isRearBiasedDrift
+      ? stats.drivetrain === 'AWD' ? 0.96 : 0.94
+      : stats.drivetrain === 'RWD'
+        ? 1.02
+        : stats.drivetrain === 'AWD'
+          ? 1.03
+          : 1.06;
   const muFront = baseMu * frontAxleBias * muSurfaceFrontAxle;
   const muRear = baseMu * rearAxleBias * muSurfaceRearAxle * state.rearGripRecovery;
 
-  let fxFrontCmd =
-    stats.drivetrain === 'FWD'
-      ? rawEngineForceN + engineBrakeForceN
-      : stats.drivetrain === 'AWD'
-        ? (rawEngineForceN + engineBrakeForceN) * 0.36
-        : 0;
-  let fxRearCmd =
-    stats.drivetrain === 'RWD'
-      ? rawEngineForceN + engineBrakeForceN
-      : stats.drivetrain === 'AWD'
-        ? (rawEngineForceN + engineBrakeForceN) * 0.64
-        : 0;
+  // Dynamic drivetrain split (center diff reacts to actual rear axle traction saturation!)
+  const preRearCapN = muRear * fzRear * tireLongMult;
+  const rearSatRatio =
+    stats.drivetrain === 'AWD'
+      ? Math.min(1.0, (Math.abs(rawEngineForceN) * 0.72) / Math.max(400, preRearCapN))
+      : 0;
+  const dtCfg = computeDrivetrainDynamics(
+    stats.drivetrain,
+    presetType,
+    inputs.handbrake,
+    Math.max(rearSatRatio, state.wheelSpinRatio),
+    inputs.throttle,
+  );
 
-  // Service brakes with realistic 72/28 EBD + ABS proportioning (panic braking + steering never spins the rear!)
+  // Split drive & engine brake commands per axle (separate from service brake for true per-wheel ABS!)
+  const driveTotalN = rawEngineForceN + engineBrakeForceN;
+  const driveFrontCmd = driveTotalN * dtCfg.frontShare;
+  const driveRearCmd = driveTotalN * dtCfg.rearShare;
+  let fxFrontCmd = driveFrontCmd;
+  let fxRearCmd = driveRearCmd;
+
+  // Service brakes with realistic 4-channel EBD + ABS (70/30 race, 66/34 drift; trail-brake ready without spinouts!)
   const isServiceBraking =
     inputs.brake > 0 && !(transmissionMode === 'auto' && state.gear === -1) && Math.abs(forwardSpeed) > 0.35;
+  let brakeFrontCmd = 0;
+  let brakeRearCmd = 0;
   if (isServiceBraking) {
-    const absCapF = muFront * fzFront * 0.86;
-    const absCapR = muRear * fzRear * (Math.abs(inputs.steer) > 0.2 ? 0.42 : 0.54);
+    const frontBias = isDriftPreset ? 0.66 : 0.71;
+    const rearBias = 1 - frontBias;
+    const absCapF = muFront * fzFront * 0.88;
+    const absCapR = muRear * fzRear * (Math.abs(inputs.steer) > 0.2 ? 0.44 : 0.56);
     const totalBrakeN = 10.6 * stats.brakeForce * inputs.brake * safeMass;
     const brakeSign = -Math.sign(forwardSpeed);
-    fxFrontCmd += brakeSign * Math.min(absCapF, totalBrakeN * 0.72);
-    fxRearCmd += brakeSign * Math.min(absCapR, totalBrakeN * 0.28);
+    brakeFrontCmd = brakeSign * Math.min(absCapF, totalBrakeN * frontBias);
+    brakeRearCmd = brakeSign * Math.min(absCapR, totalBrakeN * rearBias);
+    fxFrontCmd += brakeFrontCmd;
+    fxRearCmd += brakeRearCmd;
   } else if (inputs.brake > 0 && !(transmissionMode === 'auto' && state.gear === -1) && Math.abs(forwardSpeed) <= 0.35) {
     state.vx *= 0.65;
     state.vz *= 0.65;
   }
 
+  let handbrakeRearCmd = 0;
   if (inputs.handbrake && Math.abs(forwardSpeed) > 0.3) {
-    fxRearCmd += -Math.sign(forwardSpeed) * muRear * fzRear * 0.9;
+    // Locked rear wheels drop from static peak to kinetic sliding friction (~0.84)
+    handbrakeRearCmd = -Math.sign(forwardSpeed) * muRear * fzRear * 0.84;
+    fxRearCmd += handbrakeRearCmd;
   }
 
   // Driven wheelspin RPM flare above road speed when traction saturates
@@ -1094,93 +1288,222 @@ export function stepVehiclePhysics(
     }
   }
 
-  // Smooth physical friction circle shared between acceleration, braking, and cornering
-  // Tire compound longitudinal multiplier separates drag radials / slicks / street / vintage
-  const maxFxF = muFront * fzFront * tireLongMult * (state.nitroActive ? 1.25 : 1.0);
-  const maxFxR = muRear * fzRear * tireLongMult * (state.nitroActive ? 1.25 : 1.0);
-  const fxFront = Math.max(-maxFxF, Math.min(maxFxF, fxFrontCmd));
-  const fxRear = Math.max(-maxFxR, Math.min(maxFxR, fxRearCmd));
+  // Static-to-kinetic longitudinal grip factor (spinning or locked wheels shed peak traction)
+  const nitroGripBonus = state.nitroActive ? 1.25 : 1.0;
+  const frontDrivenSpin =
+    stats.drivetrain === 'FWD'
+      ? wheelSpinRatio
+      : stats.drivetrain === 'AWD'
+        ? wheelSpinRatio * dtCfg.frontShare * 1.1
+        : 0;
+  const rearDrivenSpin =
+    stats.drivetrain === 'RWD'
+      ? wheelSpinRatio
+      : stats.drivetrain === 'AWD'
+        ? wheelSpinRatio * dtCfg.rearShare * 1.25
+        : 0;
+  const kineticLongF = Math.max(0.78, 1 - frontDrivenSpin * 0.22);
+  const kineticLongR = inputs.handbrake ? 0.76 : Math.max(0.76, 1 - rearDrivenSpin * 0.24);
 
-  // Real physical utilization ratios (no abrupt step jumps!)
-  const rawRatioF = Math.abs(fxFrontCmd) / Math.max(250, maxFxF * 1.12);
-  const rawRatioR = Math.abs(fxRearCmd) / Math.max(250, maxFxR * 1.08);
-  let fxFrontRatio = Math.min(isServiceBraking ? 0.78 : 0.72, rawRatioF * 0.9);
-  let fxRearRatio = Math.min(
-    inputs.handbrake || clutchKickActive ? 0.93 : isServiceBraking ? 0.50 : 0.88,
-    rawRatioR * 0.92,
+  // Per-wheel effective friction coefficients with real tire load sensitivity
+  const muWFL0 = applyTireLoadSensitivity(
+    Math.min(3.4, baseMu * frontAxleBias * tireLatMult) * effMu(state.wheelSurfaces[0]),
+    fzFL,
+    fzNomFront,
+    tireLoadSensitivity,
+  );
+  const muWFR0 = applyTireLoadSensitivity(
+    Math.min(3.4, baseMu * frontAxleBias * tireLatMult) * effMu(state.wheelSurfaces[1]),
+    fzFR,
+    fzNomFront,
+    tireLoadSensitivity,
+  );
+  const muWRL0 = applyTireLoadSensitivity(
+    Math.min(3.4, baseMu * rearAxleBias * tireLatMult) * effMu(state.wheelSurfaces[2]) * state.rearGripRecovery,
+    fzRL,
+    fzNomRear,
+    tireLoadSensitivity,
+  );
+  const muWRR0 = applyTireLoadSensitivity(
+    Math.min(3.4, baseMu * rearAxleBias * tireLatMult) * effMu(state.wheelSurfaces[3]) * state.rearGripRecovery,
+    fzRR,
+    fzNomRear,
+    tireLoadSensitivity,
   );
 
-  if (stats.drivetrain === 'FWD' && inputs.throttle > 0.05) {
-    // Progressive LSD-style power understeer tied to real torque demand without plowing straight at speed
-    const fwdLoad = smoothstep(0.25, 1.0, inputs.throttle) * Math.min(1, rawRatioF * 0.85);
-    fxFrontRatio = Math.max(fxFrontRatio, Math.min(0.42, 0.34 * fwdLoad));
-  }
-  if (inputs.handbrake) {
-    fxRearRatio = Math.max(fxRearRatio, 0.9);
-  } else if (clutchKickActive) {
-    const kickCounterRelieve = inputs.steer !== 0 && Math.sign(inputs.steer) === Math.sign(lateralSpeed) ? 0.78 : 1.0;
-    const kickRatio = (stats.drivetrain === 'RWD' ? 0.58 + 0.26 * clutchKickPower : 0.44 + 0.16 * clutchKickPower) * kickCounterRelieve;
-    fxRearRatio = Math.max(fxRearRatio, kickRatio);
-  } else if (stats.drivetrain === 'RWD' && inputs.throttle > 0.14) {
-    // Adding gas on RWD consumes rear lateral grip directly — causes authentic power oversteer instead of acting like FWD!
-    const steerFactor = smoothstep(0.05, 0.5, Math.abs(inputs.steer));
-    const counterRelieve = inputs.steer !== 0 && Math.sign(inputs.steer) === Math.sign(lateralSpeed) ? 0.48 : 1.0;
-    if (isDriftSetup) {
-      const powerLoad = smoothstep(0.18, 0.9, inputs.throttle) * Math.min(1, rawRatioR * 0.95 + 0.22);
-      fxRearRatio = Math.max(fxRearRatio, Math.min(0.74, (0.40 + 0.22 * steerFactor) * powerLoad * counterRelieve));
-    } else {
-      const powerLoad = smoothstep(0.28, 0.96, inputs.throttle) * Math.min(1, rawRatioR * 0.95 + 0.16);
-      fxRearRatio = Math.max(fxRearRatio, Math.min(0.62, (0.28 + 0.22 * steerFactor) * powerLoad * counterRelieve));
+  // Per-wheel longitudinal traction limits (with compound multiplier & static->kinetic drop)
+  const capFL = muWFL0 * fzFL * tireLongMult * kineticLongF * nitroGripBonus;
+  const capFR = muWFR0 * fzFR * tireLongMult * kineticLongF * nitroGripBonus;
+  const capRL = muWRL0 * fzRL * tireLongMult * kineticLongR * nitroGripBonus;
+  const capRR = muWRR0 * fzRR * tireLongMult * kineticLongR * nitroGripBonus;
+
+  // Real LSD / open-diff torque split across Left/Right wheels (generates genuine yaw moment!)
+  const lsdLockF = driveFrontCmd >= 0 ? dtCfg.lsdLockAccel : dtCfg.lsdLockDecel;
+  const lsdLockR = driveRearCmd >= 0 ? dtCfg.lsdLockAccel : dtCfg.lsdLockDecel;
+  const [driveFL, driveFR] = distributeAxleForcePerWheel(driveFrontCmd, capFL, capFR, lsdLockF);
+  const [driveRL, driveRR] = distributeAxleForcePerWheel(driveRearCmd, capRL, capRR, lsdLockR);
+
+  // Combine per-wheel drive + independent 4-channel ABS brake + handbrake lockup
+  let fxFL = Math.max(-capFL, Math.min(capFL, driveFL + brakeFrontCmd * 0.5));
+  let fxFR = Math.max(-capFR, Math.min(capFR, driveFR + brakeFrontCmd * 0.5));
+  let fxRL = Math.max(-capRL, Math.min(capRL, driveRL + brakeRearCmd * 0.5 + handbrakeRearCmd * 0.5));
+  let fxRR = Math.max(-capRR, Math.min(capRR, driveRR + brakeRearCmd * 0.5 + handbrakeRearCmd * 0.5));
+
+  // Effective longitudinal demand used in the true combined-slip friction ellipse.
+  // In race mode, sport radial carcass stiffness keeps high-speed cornering composed.
+  // In drift mode on RWD/AWD, THROTTLE controls the slide authentically:
+  // - Off throttle (gas = 0): rear tires stop spinning and RECOVER lateral grip (drift shallows/exits)
+  // - Partial throttle (~0.5): balanced sliding grip holds a smooth steady 35-50° drift
+  // - Full throttle (gas = 1.0): sustained wheelspin keeps rear lateral grip low (never snaps straight!)
+  const rawRatioF = Math.abs(fxFrontCmd) / Math.max(250, (capFL + capFR) * 1.05);
+  const rawRatioR = Math.abs(fxRearCmd) / Math.max(250, (capRL + capRR) * 1.05);
+  const isCounterPre = inputs.steer !== 0 && Math.sign(inputs.steer) === Math.sign(lateralSpeed);
+  const throttleDriveFrac = smoothstep(0.12, 0.95, inputs.throttle);
+  const raceUtilScale = isDriftSetup || inputs.handbrake || clutchKickActive ? 0.96 : 0.68;
+
+  const fwdSpinSlipDemand =
+    stats.drivetrain === 'FWD' && inputs.throttle > 0.1
+      ? Math.min(0.60, rawRatioF * 0.58 * smoothstep(0.2, 0.95, inputs.throttle))
+      : 0;
+  const rwdSpinSlipDemand =
+    stats.drivetrain === 'RWD' && inputs.throttle > 0.14
+      ? (() => {
+          // On a real RWD car, pinning full throttle while countersteering keeps the rear tires
+          // spinning sideways past peak slip instead of snapping them back into full lateral grip.
+          const counterFactor = isCounterPre ? 0.62 + 0.36 * throttleDriveFrac : 1.0;
+          const steerOrSlide = Math.max(
+            smoothstep(0.05, 0.5, Math.abs(inputs.steer)),
+            isRearBiasedDrift ? smoothstep(0.14, 0.42, Math.abs(preSlipRad)) : 0,
+          );
+          const powerLoad =
+            smoothstep(0.14, 0.92, inputs.throttle) *
+            Math.min(1, rawRatioR * 0.95 + (isRearBiasedDrift ? 0.36 : 0.20));
+          return Math.min(
+            isRearBiasedDrift ? 0.84 : 0.58,
+            (isRearBiasedDrift ? 0.72 : 0.32) * powerLoad * (0.68 + 0.32 * steerOrSlide) * counterFactor,
+          );
+        })()
+      : 0;
+  const awdSpinSlipDemand =
+    stats.drivetrain === 'AWD' && isDriftSetup && inputs.throttle > 0.25
+      ? Math.min(0.72, 0.42 * smoothstep(0.25, 0.95, inputs.throttle) * Math.min(1, rawRatioR * 0.9 + 0.22))
+      : 0;
+  const kickSlipDemand = clutchKickActive
+    ? (stats.drivetrain === 'RWD' ? 0.62 + 0.28 * clutchKickPower : 0.48 + 0.22 * clutchKickPower) *
+      (isCounterPre ? 0.84 : 1.0)
+    : 0;
+
+  // On RWD/AWD drift, rear utilization rises with throttle (countersteer relief only applies off/light gas!)
+  const rearCounterRelieve =
+    isRearBiasedDrift && isCounterPre && !inputs.handbrake
+      ? 1 - (0.34 * (1 - throttleDriveFrac)) * smoothstep(0.12, 0.45, Math.abs(preSlipRad))
+      : 1.0;
+  const effFxFL = Math.max(
+    Math.abs(fxFL) * (isServiceBraking ? 0.86 : raceUtilScale),
+    capFL * (isServiceBraking ? Math.min(0.76, rawRatioF * 0.82) : fwdSpinSlipDemand),
+  );
+  const effFxFR = Math.max(
+    Math.abs(fxFR) * (isServiceBraking ? 0.86 : raceUtilScale),
+    capFR * (isServiceBraking ? Math.min(0.76, rawRatioF * 0.82) : fwdSpinSlipDemand),
+  );
+  const effFxRL = Math.max(
+    Math.abs(fxRL) * (inputs.handbrake ? 1.0 : isServiceBraking ? 0.65 : raceUtilScale * rearCounterRelieve),
+    capRL * (inputs.handbrake ? 0.92 : isServiceBraking ? Math.min(0.46, rawRatioR * 0.55) : Math.max(rwdSpinSlipDemand, awdSpinSlipDemand, kickSlipDemand)),
+  );
+  const effFxRR = Math.max(
+    Math.abs(fxRR) * (inputs.handbrake ? 1.0 : isServiceBraking ? 0.65 : raceUtilScale * rearCounterRelieve),
+    capRR * (inputs.handbrake ? 0.92 : isServiceBraking ? Math.min(0.46, rawRatioR * 0.55) : Math.max(rwdSpinSlipDemand, awdSpinSlipDemand, kickSlipDemand)),
+  );
+  const minHeadroomFront = isServiceBraking ? 0.42 : 0.54;
+  // Throttle-linked rear lateral headroom in drift:
+  // off-throttle recovers grip (~0.72), partial throttle holds steady (~0.60), full throttle stays loose (~0.48)!
+  const driftRearHeadroom = 0.72 - 0.24 * throttleDriveFrac;
+  const minHeadroomRear = inputs.handbrake
+    ? 0.26
+    : clutchKickActive
+      ? 0.36
+      : isRearBiasedDrift
+        ? driftRearHeadroom
+        : 0.64;
+
+  // Natural rack/visual steering angle (shown on 3D front wheels, cockpit wheel, multiplayer & HUD).
+  // Uses a gentle progressive power-steering taper — NEVER collapses via 1/v² on full throttle
+  // and NEVER snaps straight when lateral slip crosses zero during turn-in!
+  const maxSteerRad = (stats.steeringLockDeg * Math.PI) / 180;
+  const slipAngleRad = totalSpeed > 2.0 ? Math.atan2(lateralSpeed, Math.abs(forwardSpeed) + 0.35) : 0;
+
+  const rackSpeedTaper = 1 / (1 + totalSpeed * (isDriftSetup ? 0.0065 : 0.0095));
+  const rackTargetCap = maxSteerRad * Math.max(isDriftSetup ? 0.72 : 0.60, rackSpeedTaper);
+  // Drift steering knuckles allow deeper countersteer lock (~55-60°) so real 50°+ slides catch cleanly
+  const counterSteerCapRad = isDriftSetup
+    ? Math.min(1.02, maxSteerRad * 1.18) / (1 + totalSpeed * 0.0025)
+    : maxSteerRad / (1 + totalSpeed * 0.004);
+  const sameSignAsSlip = inputs.steer !== 0 && Math.sign(inputs.steer) === Math.sign(slipAngleRad);
+  const deepCatchBlend = smoothstep(0.64, 0.96, Math.abs(slipAngleRad));
+  const throttleHoldRelax =
+    isRearBiasedDrift && stats.drivetrain === 'RWD'
+      ? 0.16 * throttleDriveFrac * (1 - deepCatchBlend)
+      : 0;
+  const driftCasterTrack = Math.min(
+    1.04,
+    (stats.drivetrain === 'RWD' ? 0.94 : stats.drivetrain === 'AWD' ? 0.82 : 0.72) -
+      throttleHoldRelax +
+      0.12 * deepCatchBlend,
+  );
+  const counterInputAuthority = isRearBiasedDrift
+    ? Math.max(smoothstep(0.08, 0.65, Math.abs(inputs.steer)), smoothstep(0.60, 0.90, Math.abs(slipAngleRad)))
+    : 1.0;
+
+  let targetWheelSteer = inputs.steer * rackTargetCap;
+  if (inputs.steer === 0 && totalSpeed > 3.5) {
+    // Rack caster self-aligning torque ONLY when the player releases steering
+    const casterGain = isRearBiasedDrift ? (stats.drivetrain === 'RWD' ? 0.86 : 0.68) : 0.38;
+    const alignBlend = smoothstep(0.06, 0.24, Math.abs(slipAngleRad)) * smoothstep(3.5, 9.5, totalSpeed);
+    const satAngle = Math.max(-maxSteerRad * 0.74, Math.min(maxSteerRad * 0.74, slipAngleRad * casterGain));
+    targetWheelSteer = satAngle * alignBlend;
+  } else if (sameSignAsSlip && isDriftSetup && Math.abs(slipAngleRad) > 0.16) {
+    // During real countersteer (>9° slide), caster may add angle toward velocity vector,
+    // never pull the player's held steering wheel back toward straight!
+    const naturalCounter = Math.max(-counterSteerCapRad, Math.min(counterSteerCapRad, slipAngleRad * driftCasterTrack));
+    const deepCounterBlend = smoothstep(0.16, 0.34, Math.abs(slipAngleRad)) * smoothstep(3.0, 8.0, totalSpeed);
+    if (Math.abs(naturalCounter) > Math.abs(targetWheelSteer)) {
+      targetWheelSteer += (naturalCounter - targetWheelSteer) * deepCounterBlend * 0.65 * counterInputAuthority;
     }
   }
-
-  const latHeadroomF = Math.sqrt(Math.max(0.28, 1 - fxFrontRatio * fxFrontRatio));
-  const latHeadroomR = Math.sqrt(Math.max(0.18, 1 - fxRearRatio * fxRearRatio));
-
-  // Speed-sensitive steering geometry + smooth countersteer blending (ZERO snap jumps!)
-  const maxSteerRad = (stats.steeringLockDeg * Math.PI) / 180;
-  const slipAngleRad = totalSpeed > 2.5 ? Math.atan2(lateralSpeed, Math.abs(forwardSpeed) + 0.35) : 0;
-
-  const latAccelCap = Math.max(9.2, Math.min(14.5, 9.81 * Math.min(1.65, baseMu) * (isDriftSetup ? 0.94 : 1.08)));
-  const kinematicSteerRad = (wheelBase * latAccelCap) / Math.max(12, totalSpeed * totalSpeed + 12);
-  const slipAllowanceRad = isDriftSetup
-    ? 0.098 + 0.11 / (1 + totalSpeed / 12)
-    : 0.072 + 0.11 / (1 + totalSpeed / 13);
-  const turnInCapRad = Math.min(maxSteerRad, Math.max(0.052, kinematicSteerRad + slipAllowanceRad));
-  const counterSteerCapRad = maxSteerRad / (1 + totalSpeed * 0.004);
-
-  // Smoothly blend toward full countersteer lock only when genuinely countersteering at speed
-  const sameSignAsSlip = inputs.steer !== 0 && Math.sign(inputs.steer) === Math.sign(slipAngleRad);
-  const counterBlend = sameSignAsSlip
-    ? smoothstep(0.04, 0.22, Math.abs(slipAngleRad)) * smoothstep(3.0, 8.0, totalSpeed)
-    : 0;
-  const activeSteerCap = turnInCapRad + (counterSteerCapRad - turnInCapRad) * counterBlend;
-
-  let targetWheelSteer = inputs.steer * activeSteerCap;
-  if (sameSignAsSlip && isDriftSetup) {
-    // Assist front wheels to track velocity angle naturally during countersteer (realistic caster feel)
-    const naturalCounter = Math.max(-counterSteerCapRad, Math.min(counterSteerCapRad, slipAngleRad * 0.95));
-    targetWheelSteer = targetWheelSteer + (naturalCounter - targetWheelSteer) * counterBlend * 0.55;
-  } else if (inputs.steer === 0 && totalSpeed > 4.0) {
-    // Gentle rack caster self-aligning torque (smooth, never snaps wheel to full lock!)
-    const casterGain = isDriftSetup ? 0.82 : 0.36;
-    const alignBlend = smoothstep(0.06, 0.24, Math.abs(slipAngleRad)) * smoothstep(4.0, 10.0, totalSpeed);
-    const satAngle = Math.max(-maxSteerRad * 0.72, Math.min(maxSteerRad * 0.72, slipAngleRad * casterGain));
-    targetWheelSteer = satAngle * alignBlend;
-  }
-  const steerLerpRate = inputs.steer !== 0 ? 13.5 : 16.5;
+  const steerLerpRate = inputs.steer !== 0 ? 14.0 : 17.0;
   state.wheelSteerAngle += (targetWheelSteer - state.wheelSteerAngle) * Math.min(1, dt * steerLerpRate);
 
-  // Progressive radial tire Pacejka curve (forgiving plateau, zero knife-edge ice cliff!)
+  // Physics tire slip-window steering angle: keeps high-speed keyboard cornering planted
+  // inside the Pacejka radial tire peak without visibly straightening the front wheels on throttle.
+  const latAccelCap = Math.max(9.2, Math.min(14.5, 9.81 * Math.min(1.65, baseMu) * (isDriftSetup ? 0.96 : 1.08)));
+  const kinematicSteerRad = (wheelBase * latAccelCap) / Math.max(12, totalSpeed * totalSpeed + 12);
+  const slipAllowanceRad = isDriftSetup
+    ? 0.105 + 0.115 / (1 + totalSpeed / 12)
+    : 0.072 + 0.11 / (1 + totalSpeed / 13);
+  const turnInCapRad = Math.min(maxSteerRad, Math.max(0.052, kinematicSteerRad + slipAllowanceRad));
+
+  const counterBlend = sameSignAsSlip
+    ? smoothstep(0.04, 0.22, Math.abs(slipAngleRad)) * smoothstep(2.5, 7.5, totalSpeed)
+    : 0;
+  const activePhysicsCap = turnInCapRad + (counterSteerCapRad - turnInCapRad) * counterBlend;
+
+  const rackNorm = rackTargetCap > 1e-4 ? Math.max(-1, Math.min(1, state.wheelSteerAngle / rackTargetCap)) : 0;
+  let physicsDelta = inputs.steer === 0 && totalSpeed > 3.5 ? state.wheelSteerAngle : rackNorm * activePhysicsCap;
+  if (sameSignAsSlip && isDriftSetup) {
+    const naturalCounter = Math.max(-counterSteerCapRad, Math.min(counterSteerCapRad, slipAngleRad * driftCasterTrack));
+    physicsDelta += (naturalCounter - physicsDelta) * counterBlend * 0.68 * counterInputAuthority;
+  }
+
+  // Realistic radial tire Pacejka curve: crisp peak around ~9-12° with gentle controllable kinetic plateau
   const pacejkaB = isDriftSetup
-    ? 7.8 + Math.min(1.6, stats.suspensionStiffness * 0.6)
-    : 9.4 + Math.min(2.0, stats.suspensionStiffness * 0.8);
-  const pacejkaC = isDriftSetup ? 1.24 : 1.32;
-  const pacejkaE = isDriftSetup ? -0.15 : -0.35;
+    ? 7.8 + Math.min(1.4, stats.suspensionStiffness * 0.55)
+    : 9.2 + Math.min(1.8, stats.suspensionStiffness * 0.7);
+  const pacejkaC = isDriftSetup ? 1.38 : 1.52;
+  const pacejkaE = isDriftSetup ? 0.08 : 0.35;
 
   const SUBSTEPS = 6;
   const subDt = dt / SUBSTEPS;
-  const delta = state.wheelSteerAngle;
+  const delta = physicsDelta;
   const cosD = Math.cos(delta);
   const sinD = Math.sin(delta);
   const gravitySlopeN = safeMass * 9.81 * slopeAlongHeading;
@@ -1189,7 +1512,6 @@ export function stepVehiclePhysics(
   let totalFwdAccelSum = 0;
   let totalLatAccelSum = 0;
 
-  // Compute wheel lateral offsets for per-wheel Pacejka evaluation across FL, FR, RL, RR
   const halfTrack = trackWidth * 0.5;
   for (let sub = 0; sub < SUBSTEPS; sub++) {
     const hCos = Math.cos(state.heading);
@@ -1222,14 +1544,16 @@ export function stepVehiclePhysics(
       continue;
     }
 
+    const speedMagNow = Math.hypot(vFwd, vLat);
     // Left (-right) is outside when turning right (omega > 0), so left moves faster!
     const vFwdL = vFwd + state.angularVel * halfTrack;
     const vFwdR = vFwd - state.angularVel * halfTrack;
     const vLatF = vLat + state.angularVel * lf;
     const vLatR = vLat - state.angularVel * lr;
 
-    // 4-wheel slip angles & lateral Pacejka forces using per-wheel Fz & per-wheel Surface mu
-    const uDenom = 3.5;
+    // Smooth low-speed denominator: crisp parking-lot donuts (bączki) for RWD, composed low-speed pull for FWD
+    const lowDenom = stats.drivetrain === 'FWD' ? 2.1 : 1.35;
+    const uDenom = lowDenom + (2.8 - lowDenom) * smoothstep(2.0, 14.0, speedMagNow);
     const uFL = vFwdL * cosD + vLatF * sinD;
     const wFL = -vFwdL * sinD + vLatF * cosD;
     const alphaFL = -Math.atan2(wFL, Math.max(uDenom, Math.abs(uFL)));
@@ -1241,30 +1565,48 @@ export function stepVehiclePhysics(
     const alphaRL = -Math.atan2(vLatR, Math.max(uDenom, Math.abs(vFwdL)));
     const alphaRR = -Math.atan2(vLatR, Math.max(uDenom, Math.abs(vFwdR)));
 
-    const muWFL = Math.min(3.4, baseMu * frontAxleBias * tireLatMult) * SURFACE_MU[state.wheelSurfaces[0]];
-    const muWFR = Math.min(3.4, baseMu * frontAxleBias * tireLatMult) * SURFACE_MU[state.wheelSurfaces[1]];
-    const muWRL = Math.min(3.4, baseMu * rearAxleBias * tireLatMult) * SURFACE_MU[state.wheelSurfaces[2]] * state.rearGripRecovery;
-    const muWRR = Math.min(3.4, baseMu * rearAxleBias * tireLatMult) * SURFACE_MU[state.wheelSurfaces[3]] * state.rearGripRecovery;
+    // True per-wheel combined-slip Pacejka forces
+    let fyFL = pacejkaCombinedSlip(alphaFL, fzFL, muWFL0, pacejkaB, pacejkaC, pacejkaE, effFxFL, capFL, minHeadroomFront);
+    let fyFR = pacejkaCombinedSlip(alphaFR, fzFR, muWFR0, pacejkaB, pacejkaC, pacejkaE, effFxFR, capFR, minHeadroomFront);
+    let fyRL = pacejkaCombinedSlip(alphaRL, fzRL, muWRL0, pacejkaB, pacejkaC, pacejkaE, effFxRL, capRL, minHeadroomRear);
+    let fyRR = pacejkaCombinedSlip(alphaRR, fzRR, muWRR0, pacejkaB, pacejkaC, pacejkaE, effFxRR, capRR, minHeadroomRear);
 
-    let fyFrontWheel =
-      (pacejkaLateralForce(alphaFL, fzFL, muWFL, pacejkaB, pacejkaC, pacejkaE) +
-        pacejkaLateralForce(alphaFR, fzFR, muWFR, pacejkaB, pacejkaC, pacejkaE)) *
-      latHeadroomF;
-    let fyRear =
-      (pacejkaLateralForce(alphaRL, fzRL, muWRL, pacejkaB, pacejkaC, pacejkaE) +
-        pacejkaLateralForce(alphaRR, fzRR, muWRR, pacejkaB, pacejkaC, pacejkaE)) *
-      latHeadroomR;
+    let fxFLSub = fxFL;
+    let fxFRSub = fxFR;
+    let fxRLSub = fxRL;
+    let fxRRSub = fxRR;
 
-    // Low-speed stability impulse clamp so ultra-high-grip tires never overshoot explicit Euler
-    const speedMagNow = Math.hypot(vFwd, vLat);
+    // Reverse/braking directional check prevents low-speed overshoot from reversing sign
+    let fyFrontWheel = fyFL + fyFR;
+    let fyRear = fyRL + fyRR;
     if (speedMagNow < 6.0) {
       const maxStableFy = (safeMass * Math.max(0.8, Math.abs(vLat) + Math.abs(state.angularVel) * wheelBase * 0.5)) / Math.max(0.002, subDt) * 0.45;
-      if (Math.abs(fyFrontWheel) > maxStableFy) fyFrontWheel = Math.sign(fyFrontWheel) * maxStableFy;
-      if (Math.abs(fyRear) > maxStableFy) fyRear = Math.sign(fyRear) * maxStableFy;
+      if (Math.abs(fyFrontWheel) > maxStableFy) {
+        const s = maxStableFy / Math.abs(fyFrontWheel);
+        fyFL *= s; fyFR *= s; fyFrontWheel *= s;
+      }
+      if (Math.abs(fyRear) > maxStableFy) {
+        const s = maxStableFy / Math.abs(fyRear);
+        fyRL *= s; fyRR *= s; fyRear *= s;
+      }
     }
 
+    const fxFrontTotal = fxFLSub + fxFRSub;
+    const fxRearTotal = fxRLSub + fxRRSub;
     const fyFrontCarLat = fyFrontWheel * cosD;
     const fyFrontCarFwdDrag = -fyFrontWheel * sinD;
+
+    // Real differential & wheel-track yaw torque (attenuated realistically when tires are
+    // sliding deeply sideways, so countersteering reliably catches a deep RWD slide!):
+    const rearSlideLongScale =
+      Math.max(0.45, 1 - 0.52 * smoothstep(0.28, 0.95, Math.max(Math.abs(alphaRL), Math.abs(alphaRR))));
+    const frontSlideLongScale =
+      Math.max(0.55, 1 - 0.42 * smoothstep(0.28, 0.95, Math.max(Math.abs(alphaFL), Math.abs(alphaFR))));
+    const diffYawGain = isDriftSetup ? 0.36 : 0.26;
+    const frontDiffYawTorque =
+      ((fxFLSub - fxFRSub) * frontSlideLongScale * cosD - (fyFL - fyFR) * sinD) * halfTrack * diffYawGain;
+    const rearDiffYawTorque = (fxRLSub - fxRRSub) * rearSlideLongScale * halfTrack * diffYawGain;
+    const diffYawTorque = frontDiffYawTorque + rearDiffYawTorque;
 
     const aeroDragN = 0.5 * 1.225 * stats.cdA * vFwd * Math.abs(vFwd);
     const rollingDragN =
@@ -1281,70 +1623,94 @@ export function stepVehiclePhysics(
       }
     }
 
-    const curSlipRadSub = speedMagNow > 2.5 ? Math.atan2(vLat, Math.abs(vFwd) + 0.35) : 0;
+    const curSlipRadSub = speedMagNow > 2.0 ? Math.atan2(vLat, Math.abs(vFwd) + 0.35) : 0;
     const absSlipSub = Math.abs(curSlipRadSub);
     const countersteeringSub = inputs.steer !== 0 && Math.sign(inputs.steer) === Math.sign(curSlipRadSub);
 
-    // Smooth over-throttle spinout risk only in drift mode when pinning >90% gas at extreme >48° slip without countersteer
+    // Minimal, physically grounded yaw supplements (clutch-kick breakaway, extreme over-throttle spinout,
+    // and mild dry-asphalt panic-braking ESC in race mode so authentic drivetrain traits dominate!).
     let extraYawTorque = 0;
     if (
       clutchKickActive &&
       !countersteeringSub &&
       Math.abs(inputs.steer) > 0.1 &&
-      absSlipSub < 0.46 &&
-      speedMagNow > 2.2
+      absSlipSub < 0.48 &&
+      speedMagNow > 2.0
     ) {
-      // Natural progressive clutch-kick breakaway nudge (proportional to steer, fades once slide begins, ZERO countersteer whip!)
-      const kickPower = stats.drivetrain === 'RWD' ? 0.16 : 0.08;
-      const angleFade = 1 - smoothstep(0.24, 0.46, absSlipSub);
+      const kickPower = stats.drivetrain === 'RWD' ? 0.16 : 0.09;
+      const angleFade = 1 - smoothstep(0.24, 0.48, absSlipSub);
       extraYawTorque = inputs.steer * totalWeightN * kickPower * lr * clutchKickPower * angleFade;
     } else if (
-      isDriftSetup &&
+      isRearBiasedDrift &&
+      countersteeringSub &&
+      absSlipSub > 0.58 &&
+      Math.sign(state.angularVel) === -Math.sign(curSlipRadSub) &&
+      speedMagNow > 4.0
+    ) {
+      // Front-axle caster & self-aligning torque catches excessive spin-in rotation (>33°)
+      // ONLY while the driver is actively countersteering and angle is still deepening.
+      const catchRamp = smoothstep(0.58, 0.96, absSlipSub) * smoothstep(0.12, 0.5, Math.abs(inputs.steer));
+      const spinRateScale = Math.min(1.35, Math.abs(state.angularVel) / 1.15);
+      extraYawTorque = Math.sign(curSlipRadSub) * totalWeightN * 0.24 * lf * catchRamp * spinRateScale;
+    } else if (
+      isRearBiasedDrift &&
       stats.drivetrain === 'RWD' &&
       !countersteeringSub &&
       inputs.throttle > 0.9 &&
-      absSlipSub > 0.84
+      absSlipSub > 0.86
     ) {
-      const spinRamp = smoothstep(0.84, 1.15, absSlipSub) * smoothstep(0.9, 1.0, inputs.throttle);
-      // Correct sign: when turning right (omega > 0, vLat < 0, slip < 0), pushing nose further right is -sign(slip)
-      extraYawTorque = -Math.sign(curSlipRadSub) * totalWeightN * 0.14 * lr * spinRamp;
+      // Pinning >90% gas at extreme >49° angle without countersteer risks a real spinout!
+      const spinRamp = smoothstep(0.86, 1.18, absSlipSub) * smoothstep(0.9, 1.0, inputs.throttle);
+      extraYawTorque = -Math.sign(curSlipRadSub) * totalWeightN * 0.16 * lr * spinRamp;
     } else if (
       stats.drivetrain === 'RWD' &&
       !countersteeringSub &&
-      inputs.throttle > 0.45 &&
+      inputs.throttle > 0.42 &&
       Math.abs(inputs.steer) > 0.12 &&
-      speedMagNow > 4.0 &&
-      absSlipSub < (isDriftSetup ? 0.56 : 0.16)
+      speedMagNow > 1.8 &&
+      absSlipSub < (isDriftSetup ? 0.62 : 0.18)
     ) {
-      // Natural rear-wheel-drive throttle oversteer torque when pushing gas through a corner
-      const throttleBreak = smoothstep(0.45, 1.0, inputs.throttle) * Math.min(1, rawRatioR * 0.85);
-      const angleFade = isDriftSetup ? 1 - smoothstep(0.32, 0.52, absSlipSub) : 1 - smoothstep(0.08, 0.16, absSlipSub);
-      const gain = isDriftSetup ? 0.085 : 0.048;
+      // Subtle rear-drive axle squat torque on throttle breakaway (supports standstill donuts & crisp power oversteer)
+      const donutBoost =
+        isDriftSetup && speedMagNow < 9.5 && inputs.throttle > 0.65 && Math.abs(inputs.steer) > 0.5
+          ? 1.55 * (1 - smoothstep(6.2, 9.5, speedMagNow))
+          : 1.0;
+      const throttleBreak = smoothstep(0.42, 1.0, inputs.throttle) * Math.min(1, rawRatioR * 0.92 + (donutBoost > 1 ? 0.25 : 0));
+      const angleFade = isDriftSetup ? 1 - smoothstep(0.28, 0.54, absSlipSub) : 1 - smoothstep(0.09, 0.18, absSlipSub);
+      const gain = (isDriftSetup ? 0.048 : 0.036) * donutBoost;
       extraYawTorque = inputs.steer * totalWeightN * gain * lr * throttleBreak * angleFade;
     } else if (
       !isDriftSetup &&
       !inputs.handbrake &&
       !clutchKickActive &&
       speedMagNow > 5.0 &&
-      absSlipSub > 0.15
+      absSlipSub > 0.17
     ) {
-      // Sport stability control restores high-slip excursions cleanly (especially under panic braking)
+      // Mild street/race safety ESC — yields smoothly to intentional RWD power slides on throttle!
       const isRwdThrottle = stats.drivetrain === 'RWD' && inputs.throttle > 0.35 && !isServiceBraking;
-      const escStrength = isServiceBraking ? 0.48 : isRwdThrottle ? 0.14 : 0.22;
-      const escBlend = smoothstep(isRwdThrottle ? 0.19 : 0.15, isRwdThrottle ? 0.34 : 0.32, absSlipSub);
+      const escStrength = isServiceBraking ? 0.50 : isRwdThrottle ? 0.05 : 0.16;
+      const escBlend = smoothstep(isRwdThrottle ? 0.28 : 0.17, isRwdThrottle ? 0.48 : 0.34, absSlipSub);
       extraYawTorque = Math.sign(curSlipRadSub) * totalWeightN * escStrength * lr * escBlend;
     }
 
+    // When rear wheels are spinning in a deep RWD/AWD drift, forward-only push drops slightly
+    // so full throttle sustains the sideways angle instead of rocketing vFwd straight to 0° slip!
+    const driftRearFwdScale =
+      isRearBiasedDrift && !inputs.handbrake && fxRearTotal > 0 && absSlipSub > 0.20
+        ? 1 - 0.24 * smoothstep(0.20, 0.72, absSlipSub) * throttleDriveFrac
+        : 1.0;
+
     const netFwdN =
-      fxFront * cosD +
-      fxRear +
+      fxFrontTotal * cosD +
+      fxRearTotal * driftRearFwdScale +
       fyFrontCarFwdDrag -
       aeroDragN -
       rollingDragN -
       gravelDragN -
       gravitySlopeN;
-    const netLatN = fyFrontCarLat + fyRear + fxFront * sinD;
-    const yawTorque = (fyFrontCarLat + fxFront * sinD) * lf - fyRear * lr + extraYawTorque;
+    // Notice fxFrontTotal * sinD: on FWD/AWD, steering into or out of a slide actively pulls the front end through!
+    const netLatN = fyFrontCarLat + fyRear + fxFrontTotal * sinD;
+    const yawTorque = (fyFrontCarLat + fxFrontTotal * sinD) * lf - fyRear * lr + diffYawTorque + extraYawTorque;
 
     const aFwd = netFwdN / safeMass;
     const aLat = netLatN / safeMass;
@@ -1356,23 +1722,30 @@ export function stepVehiclePhysics(
     state.vx += axWorld * subDt;
     state.vz += azWorld * subDt;
 
-    // Smooth continuous yaw damping (zero step discontinuities!)
-    const lowSpeedYawDamp = speedMagNow < 4.0 ? Math.exp(-(4.0 - speedMagNow) * 2.2 * subDt) : 1.0;
-    const baseYawDampRate = isDriftSetup ? 1.72 : isServiceBraking ? 2.6 : 1.98;
+    // Natural, flowing yaw damping: lets Scandinavian flicks, przekładka transitions, and donuts carry inertia!
+    const allowDonut =
+      stats.drivetrain === 'RWD' && inputs.throttle > 0.55 && Math.abs(inputs.steer) > 0.35;
+    const lowSpeedYawDamp =
+      speedMagNow < 3.6 && !allowDonut
+        ? Math.exp(-(3.6 - speedMagNow) * 2.0 * subDt)
+        : 1.0;
+    const baseYawDampRate = isDriftSetup ? 1.72 : isServiceBraking ? 2.25 : 1.62;
     const steerCenterBlend = 1 - Math.min(1, Math.abs(inputs.steer) * 3.0);
-    const kickDampScale = 1 - 0.35 * clutchKickPower;
-    const slipDampBonus = !inputs.handbrake ? (isDriftSetup ? 2.0 : 2.6) * steerCenterBlend * kickDampScale : 0;
+    const kickDampScale = 1 - 0.38 * clutchKickPower;
+    const slipDampBonus = !inputs.handbrake
+      ? (isDriftSetup ? 1.90 : 1.95) * steerCenterBlend * kickDampScale
+      : 0;
     const yawDampMult = Math.exp(-(baseYawDampRate + slipDampBonus) * subDt);
     const nextAngVel = (state.angularVel + (yawTorque / iz) * subDt) * lowSpeedYawDamp * yawDampMult;
-    state.angularVel = Math.max(-3.2, Math.min(3.2, nextAngVel));
+    state.angularVel = Math.max(-3.6, Math.min(3.6, nextAngVel));
     state.heading += state.angularVel * subDt;
 
     state.x += state.vx * subDt;
     state.z += state.vz * subDt;
   }
 
-  state.longAccelSmooth += (totalFwdAccelSum / SUBSTEPS - state.longAccelSmooth) * Math.min(1, dt * 8);
-  state.latAccelSmooth += (totalLatAccelSum / SUBSTEPS - state.latAccelSmooth) * Math.min(1, dt * 8);
+  state.longAccelSmooth += (totalFwdAccelSum / SUBSTEPS - state.longAccelSmooth) * Math.min(1, dt * 11);
+  state.latAccelSmooth += (totalLatAccelSum / SUBSTEPS - state.latAccelSmooth) * Math.min(1, dt * 10);
 
   const postFwd = state.vx * Math.cos(state.heading) + state.vz * Math.sin(state.heading);
   const postLat = -state.vx * Math.sin(state.heading) + state.vz * Math.cos(state.heading);
