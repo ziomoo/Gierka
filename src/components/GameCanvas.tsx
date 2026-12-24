@@ -9,6 +9,17 @@ import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import { RacingAudioEngine } from '../game/audio';
 import { AI_RIVAL_NAMES, CAR_CATALOG, TRACK_CATALOG } from '../game/catalog';
 import { GamepadBrand, GamepadManager } from '../game/gamepad';
+import {
+  buildGarageScene,
+  GARAGE_CAR_SLOTS,
+  GarageSceneBundle,
+  selectGarageBackgroundCars,
+} from '../game/garageScene';
+import {
+  detectMobileTouchDevice,
+  getMobilePerformanceProfile,
+  readBrowserMobileEnv,
+} from '../game/mobileDetect';
 import { createV7VehicleRig, V7VehicleRig } from '../game/v7Vehicles';
 import {
   AiRivalSim,
@@ -94,6 +105,7 @@ interface GameCanvasProps {
   garageCameraCmdRef?: React.MutableRefObject<GarageCameraCommand>;
   carId: CarId;
   progress: PlayerProgress;
+  isMobileDevice?: boolean;
   cameraMode: CameraMode;
   transmissionMode: 'auto' | 'manual';
   runNonce: number;
@@ -173,6 +185,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
   garageCameraCmdRef,
   carId,
   progress,
+  isMobileDevice = false,
   cameraMode,
   transmissionMode,
   runNonce,
@@ -206,6 +219,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
   const garageCmdRef = useRef(garageCameraCmdRef);
   const carIdRef = useRef(carId);
   const progressRef = useRef(progress);
+  const isMobileDeviceRef = useRef(isMobileDevice);
   const cameraModeRef = useRef(cameraMode);
   const transmissionRef = useRef(transmissionMode);
   const onTelemetryRef = useRef(onTelemetry);
@@ -237,6 +251,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
   garageCmdRef.current = garageCameraCmdRef;
   carIdRef.current = carId;
   progressRef.current = progress;
+  isMobileDeviceRef.current = isMobileDevice;
   cameraModeRef.current = cameraMode;
   transmissionRef.current = transmissionMode;
   onTelemetryRef.current = onTelemetry;
@@ -270,15 +285,18 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
     })();
 
+    const isMobileBoot = isMobileDeviceRef.current || detectMobileTouchDevice(readBrowserMobileEnv());
+    let perf = getMobilePerformanceProfile(isMobileBoot);
+
     const renderer = new THREE.WebGLRenderer({
-      antialias: !isSoftwareGl,
+      antialias: !isSoftwareGl && perf.antialias,
       powerPreference: 'high-performance',
     });
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.12;
-    renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
-    renderer.shadowMap.enabled = !isSoftwareGl;
+    renderer.toneMappingExposure = 1.08;
+    renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, perf.pixelRatioCap));
+    renderer.shadowMap.enabled = !isSoftwareGl && perf.shadowsEnabled;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     renderer.setSize(container.clientWidth || window.innerWidth, container.clientHeight || window.innerHeight);
     container.appendChild(renderer.domElement);
@@ -297,20 +315,20 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       62,
       (container.clientWidth || window.innerWidth) / (container.clientHeight || window.innerHeight),
       0.25,
-      3800,
+      perf.cameraFar,
     );
 
     const pmremGenerator = new THREE.PMREMGenerator(renderer);
     const studioEnvTexture = pmremGenerator.fromScene(new RoomEnvironment(), 0.04).texture;
     pmremGenerator.dispose();
     scene.environment = studioEnvTexture;
-    scene.environmentIntensity = 1.05;
+    scene.environmentIntensity = perf.environmentIntensity;
 
     let composer: EffectComposer | null = null;
     let ssaoPass: SSAOPass | null = null;
     let bloomPass: UnrealBloomPass | null = null;
     let outputPass: OutputPass | null = null;
-    if (!isSoftwareGl) {
+    if (!isSoftwareGl && perf.usePostProcessing) {
       const initW = container.clientWidth || window.innerWidth;
       const initH = container.clientHeight || window.innerHeight;
       composer = new EffectComposer(renderer);
@@ -323,15 +341,16 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       ssaoPass.maxDistance = 0.14;
       composer.addPass(ssaoPass);
 
-      const initBloomStrength =
+      const rawInitBloom =
         typeof progressRef.current.settings.bloomStrength === 'number'
           ? progressRef.current.settings.bloomStrength
-          : 0.14;
+          : 0.04;
+      const initBloomStrength = Math.min(0.04, Math.max(0, rawInitBloom));
       bloomPass = new UnrealBloomPass(
         new THREE.Vector2(Math.max(1, Math.floor(initW * 0.5)), Math.max(1, Math.floor(initH * 0.5))),
         initBloomStrength,
-        0.28,
-        1.05,
+        0.24,
+        1.12,
       );
       composer.addPass(bloomPass);
 
@@ -379,8 +398,6 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         blending: THREE.AdditiveBlending,
       });
 
-    const showcaseVolumetricMats: THREE.ShaderMaterial[] = [];
-    let showcaseVolumetricGroup: THREE.Group | null = null;
     let trackVolumetricGroup: THREE.Group | null = null;
     let trackVolumetricMats: THREE.ShaderMaterial[] = [];
     let volumetricTime = 0;
@@ -390,7 +407,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
 
     const keyLight = new THREE.DirectionalLight(0xfff1d6, 1.9);
     keyLight.position.set(80, 120, 60);
-    keyLight.castShadow = !isSoftwareGl;
+    keyLight.castShadow = !isSoftwareGl && perf.shadowsEnabled;
     keyLight.shadow.mapSize.set(2048, 2048);
     keyLight.shadow.camera.near = 12;
     keyLight.shadow.camera.far = 250;
@@ -448,6 +465,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       scale: 0.1,
     }));
     let smokeCursor = 0;
+    let smokeHadActive = false;
 
     // Skidmark pool
     const skidGeo = new THREE.PlaneGeometry(0.3, 0.95);
@@ -538,10 +556,13 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     // Runtime state
     let worldGroup: THREE.Group | null = null;
     let showcaseGroup: THREE.Group | null = null;
+    let garageBundle: GarageSceneBundle | null = null;
     let showcaseCarRig: V7VehicleRig | null = null;
     let showcaseCarId: CarId | null = null;
     let showcaseCarColor: string | undefined = undefined;
     let showcaseLiveryKey = '';
+    let garageBgRigs: V7VehicleRig[] = [];
+    let garageBgKey = '';
 
     let playerRig: V7VehicleRig | null = null;
     let ghostRig: V7VehicleRig | null = null;
@@ -681,44 +702,52 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     document.addEventListener('visibilitychange', onVisibility);
 
     const applyGraphicsSettings = (settings: PlayerProgress['settings'], isOnTrack = false) => {
-      const quality = settings.graphicsQuality;
+      const mobileNow = isMobileDeviceRef.current || isMobileBoot;
+      perf = getMobilePerformanceProfile(mobileNow);
+
+      const quality = mobileNow ? 'low' : settings.graphicsQuality;
       const ibl = settings.iblEnabled !== false;
       const toneMapping = settings.toneMappingEnabled !== false;
-      const softShadows = settings.softShadowsEnabled !== false;
-      const ao = settings.ambientOcclusionEnabled !== false;
-      const bloom = settings.bloomEnabled !== false;
+      const softShadows = !mobileNow && settings.softShadowsEnabled !== false;
+      const ao = !mobileNow && settings.ambientOcclusionEnabled !== false;
+      const bloom = !mobileNow && settings.bloomEnabled !== false;
       const userBloomStrength =
         typeof settings.bloomStrength === 'number' && Number.isFinite(settings.bloomStrength)
           ? Math.max(0, Math.min(0.5, settings.bloomStrength))
-          : 0.14;
-      // While driving on tracks, keep bloom strictly subtle at 8% (0.04 of 0.50 max).
-      const bloomStrength = isOnTrack ? 0.04 : userBloomStrength;
-      const volumetric = settings.volumetricLightEnabled !== false;
+          : 0.04;
+      // Match menu, garage, and in-game racing bloom strictly to subtle 8% (0.04 of 0.50 max).
+      const bloomStrength = Math.min(userBloomStrength, 0.04);
+      const volumetric = perf.volumetricEnabled && settings.volumetricLightEnabled !== false;
 
-      const nextKey = `${quality}|${ibl ? 1 : 0}|${toneMapping ? 1 : 0}|${softShadows ? 1 : 0}|${ao ? 1 : 0}|${bloom ? 1 : 0}|${bloomStrength.toFixed(3)}|${isOnTrack ? 1 : 0}|${volumetric ? 1 : 0}`;
+      const nextKey = `${mobileNow ? 1 : 0}|${quality}|${ibl ? 1 : 0}|${toneMapping ? 1 : 0}|${softShadows ? 1 : 0}|${ao ? 1 : 0}|${bloom ? 1 : 0}|${bloomStrength.toFixed(3)}|${isOnTrack ? 1 : 0}|${volumetric ? 1 : 0}`;
       if (nextKey === currentGraphicsKey) return;
       currentGraphicsKey = nextKey;
       currentGraphicsQuality = quality;
       currentVolumetricEnabled = volumetric;
 
-      if (isSoftwareGl || quality === 'low') {
+      if (isSoftwareGl || mobileNow || quality === 'low') {
         renderer.setPixelRatio(1);
       } else if (quality === 'medium') {
         renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.35));
       } else {
-        renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio, perf.pixelRatioCap));
+      }
+
+      if (camera.far !== perf.cameraFar) {
+        camera.far = perf.cameraFar;
+        camera.updateProjectionMatrix();
       }
 
       // 1. Image-Based Lighting (IBL)
       scene.environment = ibl ? studioEnvTexture : null;
-      scene.environmentIntensity = ibl ? 1.05 : 0.0;
+      scene.environmentIntensity = ibl ? perf.environmentIntensity : 0.0;
 
       // 2. Tone Mapping (ACES Filmic vs Linear)
       renderer.toneMapping = toneMapping ? THREE.ACESFilmicToneMapping : THREE.NoToneMapping;
-      renderer.toneMappingExposure = toneMapping ? 1.12 : 1.0;
+      renderer.toneMappingExposure = toneMapping ? 1.08 : 1.0;
 
       // 3. Soft Shadows (PCFSoftShadowMap)
-      const shadowsOn = !isSoftwareGl && softShadows && quality !== 'low';
+      const shadowsOn = !isSoftwareGl && perf.shadowsEnabled && softShadows && quality !== 'low';
       renderer.shadowMap.enabled = shadowsOn;
       renderer.shadowMap.type = THREE.PCFSoftShadowMap;
       keyLight.castShadow = shadowsOn;
@@ -732,130 +761,26 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
 
       // 4. Ambient Occlusion (SSAO) & 5. Bloom (UnrealBloomPass)
       if (ssaoPass) {
-        ssaoPass.enabled = !isSoftwareGl && ao;
+        ssaoPass.enabled = !isSoftwareGl && perf.usePostProcessing && ao;
       }
       if (bloomPass) {
         bloomPass.strength = bloomStrength;
-        bloomPass.enabled = !isSoftwareGl && bloom && bloomStrength > 0.001;
+        bloomPass.enabled = !isSoftwareGl && perf.usePostProcessing && bloom && bloomStrength > 0.001;
       }
 
       // 6. Volumetric Light Shafts
-      if (showcaseVolumetricGroup) showcaseVolumetricGroup.visible = volumetric;
       if (trackVolumetricGroup) trackVolumetricGroup.visible = volumetric;
     };
     const initialOnTrack = screenRef.current === 'playing' || screenRef.current === 'paused' || screenRef.current === 'gameover';
     applyGraphicsSettings(progressRef.current.settings, initialOnTrack);
 
-    const createTwilightSkyTexture = () => {
-      const c = document.createElement('canvas');
-      c.width = 512;
-      c.height = 256;
-      const ctx = c.getContext('2d')!;
-      const grad = ctx.createLinearGradient(0, 0, 0, c.height);
-      grad.addColorStop(0.0, '#050814');
-      grad.addColorStop(0.28, '#0f1730');
-      grad.addColorStop(0.46, '#271e42');
-      grad.addColorStop(0.56, '#7a3329');
-      grad.addColorStop(0.62, '#d97706');
-      grad.addColorStop(0.66, '#0f1422');
-      grad.addColorStop(1.0, '#070a11');
-      ctx.fillStyle = grad;
-      ctx.fillRect(0, 0, c.width, c.height);
-
-      // Subtle sunset glow disc behind the skyline
-      const sunGrad = ctx.createRadialGradient(c.width * 0.52, c.height * 0.56, 6, c.width * 0.52, c.height * 0.56, 120);
-      sunGrad.addColorStop(0, 'rgba(253, 224, 71, 0.72)');
-      sunGrad.addColorStop(0.35, 'rgba(249, 115, 22, 0.42)');
-      sunGrad.addColorStop(1, 'rgba(249, 115, 22, 0)');
-      ctx.fillStyle = sunGrad;
-      ctx.fillRect(0, 0, c.width, c.height);
-
-      // Subtle stars near zenith
-      for (let i = 0; i < 85; i++) {
-        const sx = (i * 197) % c.width;
-        const sy = (i * 53) % Math.floor(c.height * 0.42);
-        const alpha = 0.25 + ((i * 29) % 55) / 100;
-        ctx.fillStyle = `rgba(226, 232, 240, ${alpha})`;
-        ctx.fillRect(sx, sy, i % 7 === 0 ? 2 : 1, i % 7 === 0 ? 2 : 1);
+    const disposeGarageBgRigs = () => {
+      for (const rig of garageBgRigs) {
+        showcaseGroup?.remove(rig.root);
+        rig.dispose();
       }
-
-      const tex = new THREE.CanvasTexture(c);
-      tex.colorSpace = THREE.SRGBColorSpace;
-      showcaseTexturesToDispose.push(tex);
-      return tex;
-    };
-
-    const createSkyscraperWindowsTexture = () => {
-      const c = document.createElement('canvas');
-      c.width = 128;
-      c.height = 256;
-      const ctx = c.getContext('2d')!;
-      ctx.fillStyle = '#070a12';
-      ctx.fillRect(0, 0, c.width, c.height);
-
-      for (let row = 8; row < c.height - 8; row += 12) {
-        const litRow = (row * 17) % 5 !== 0;
-        for (let col = 8; col < c.width - 8; col += 14) {
-          const hash = (row * 31 + col * 13) % 100;
-          if (litRow && hash > 34) {
-            ctx.fillStyle =
-              hash > 86 ? '#7dd3fc' : hash > 58 ? '#fcd34d' : '#f59e0b';
-            ctx.globalAlpha = 0.45 + ((hash % 40) / 100);
-            ctx.fillRect(col, row, 8, 5);
-          } else {
-            ctx.fillStyle = '#111827';
-            ctx.globalAlpha = 0.85;
-            ctx.fillRect(col, row, 8, 5);
-          }
-        }
-      }
-      ctx.globalAlpha = 1;
-      const tex = new THREE.CanvasTexture(c);
-      tex.colorSpace = THREE.SRGBColorSpace;
-      tex.wrapS = THREE.RepeatWrapping;
-      tex.wrapT = THREE.RepeatWrapping;
-      showcaseTexturesToDispose.push(tex);
-      return tex;
-    };
-
-    const createDeckGridTexture = () => {
-      const c = document.createElement('canvas');
-      c.width = 256;
-      c.height = 256;
-      const ctx = c.getContext('2d')!;
-      ctx.fillStyle = '#141923';
-      ctx.fillRect(0, 0, 256, 256);
-
-      ctx.strokeStyle = 'rgba(148, 163, 184, 0.14)';
-      ctx.lineWidth = 2;
-      for (let p = 0; p <= 256; p += 64) {
-        ctx.beginPath();
-        ctx.moveTo(p, 0);
-        ctx.lineTo(p, 256);
-        ctx.stroke();
-        ctx.beginPath();
-        ctx.moveTo(0, p);
-        ctx.lineTo(256, p);
-        ctx.stroke();
-      }
-      // Faint damp specular patches
-      for (let i = 0; i < 6; i++) {
-        const rx = ((i * 73) % 210) + 20;
-        const ry = ((i * 119) % 210) + 20;
-        const g = ctx.createRadialGradient(rx, ry, 4, rx, ry, 48);
-        g.addColorStop(0, 'rgba(56, 189, 248, 0.08)');
-        g.addColorStop(1, 'rgba(56, 189, 248, 0)');
-        ctx.fillStyle = g;
-        ctx.fillRect(0, 0, 256, 256);
-      }
-
-      const tex = new THREE.CanvasTexture(c);
-      tex.colorSpace = THREE.SRGBColorSpace;
-      tex.wrapS = THREE.RepeatWrapping;
-      tex.wrapT = THREE.RepeatWrapping;
-      tex.repeat.set(9, 9);
-      showcaseTexturesToDispose.push(tex);
-      return tex;
+      garageBgRigs = [];
+      garageBgKey = '';
     };
 
     const ensureShowcase = (
@@ -864,296 +789,17 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       targetLivery?: Partial<CarLiveryConfig>,
     ) => {
       if (!showcaseGroup) {
-        showcaseGroup = new THREE.Group();
-
-        // 1. Twilight gradient sky dome with sunset glow & stars
-        const skyMat = new THREE.MeshBasicMaterial({
-          map: createTwilightSkyTexture(),
-          side: THREE.BackSide,
-          fog: false,
+        garageBundle = buildGarageScene({
+          isMobile: perf.isMobile,
+          isSoftwareGl,
+          moteCount: perf.garageMoteCount,
+          extraLights: perf.garageExtraLights,
+          anisotropy: perf.isMobile ? 1 : renderer.capabilities.getMaxAnisotropy(),
         });
-        const skyDome = new THREE.Mesh(new THREE.SphereGeometry(175, 32, 20), skyMat);
-        skyDome.rotation.y = Math.PI * 0.92;
-        showcaseGroup.add(skyDome);
-
-        // 2. Reflective wet dark rooftop arena deck
-        const deckMat = new THREE.MeshStandardMaterial({
-          map: createDeckGridTexture(),
-          color: 0x3b4454,
-          roughness: 0.24,
-          metalness: 0.45,
-        });
-        const paddockFloor = new THREE.Mesh(new THREE.CircleGeometry(56, 64), deckMat);
-        paddockFloor.rotation.x = -Math.PI / 2;
-        paddockFloor.position.y = -0.18;
-        paddockFloor.receiveShadow = true;
-        showcaseGroup.add(paddockFloor);
-
-        // Checkered motorsport kerb ring around the outer turntable apron
-        const kerbAmberMat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, emissive: 0xd97706, emissiveIntensity: 0.3, roughness: 0.5 });
-        const kerbDarkMat = new THREE.MeshStandardMaterial({ color: 0x161b26, roughness: 0.65 });
-        const kerbSegs = 40;
-        for (let i = 0; i < kerbSegs; i++) {
-          const ang = (i / kerbSegs) * Math.PI * 2;
-          const kb = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.08, 0.55), i % 2 === 0 ? kerbAmberMat : kerbDarkMat);
-          kb.position.set(Math.cos(ang) * 11.4, -0.14, Math.sin(ang) * 11.4);
-          kb.rotation.y = -ang + Math.PI / 2;
-          showcaseGroup.add(kb);
+        showcaseGroup = garageBundle.group;
+        for (const tex of garageBundle.texturesToDispose) {
+          showcaseTexturesToDispose.push(tex);
         }
-
-        // 3. Elevated carbon-steel turntable with dual neon halo rings
-        const plinthMat = new THREE.MeshStandardMaterial({
-          map: textures.zelbetDeckMap,
-          color: 0x333c4b,
-          roughness: 0.42,
-          metalness: 0.45,
-        });
-        const plinth = new THREE.Mesh(new THREE.CylinderGeometry(5.35, 5.85, 0.18, 56), plinthMat);
-        plinth.position.y = -0.09;
-        plinth.receiveShadow = true;
-        showcaseGroup.add(plinth);
-
-        const steelLipMat = new THREE.MeshStandardMaterial({
-          color: 0x1e2532,
-          roughness: 0.32,
-          metalness: 0.85,
-        });
-        const steelLip = new THREE.Mesh(new THREE.TorusGeometry(5.65, 0.09, 10, 64), steelLipMat);
-        steelLip.rotation.x = Math.PI / 2;
-        steelLip.position.y = -0.05;
-        showcaseGroup.add(steelLip);
-
-        const amberRingMat = new THREE.MeshStandardMaterial({
-          color: 0xfbbf24,
-          emissive: 0xf59e0b,
-          emissiveIntensity: 2.1,
-          roughness: 0.2,
-        });
-        const amberRing = new THREE.Mesh(new THREE.TorusGeometry(5.48, 0.04, 8, 64), amberRingMat);
-        amberRing.rotation.x = Math.PI / 2;
-        amberRing.position.y = 0.015;
-        showcaseGroup.add(amberRing);
-
-        const cyanRingMat = new THREE.MeshStandardMaterial({
-          color: 0x7dd3fc,
-          emissive: 0x38bdf8,
-          emissiveIntensity: 1.85,
-          roughness: 0.2,
-        });
-        const cyanRing = new THREE.Mesh(new THREE.TorusGeometry(7.2, 0.032, 8, 64), cyanRingMat);
-        cyanRing.rotation.x = Math.PI / 2;
-        cyanRing.position.y = -0.15;
-        showcaseGroup.add(cyanRing);
-
-        // Radial accent light ticks around plinth
-        for (let i = 0; i < 8; i++) {
-          const a = (i / 8) * Math.PI * 2;
-          const tickMesh = new THREE.Mesh(
-            new THREE.BoxGeometry(0.12, 0.025, 0.9),
-            i % 2 === 0 ? amberRingMat : cyanRingMat,
-          );
-          tickMesh.position.set(Math.cos(a) * 6.45, -0.16, Math.sin(a) * 6.45);
-          tickMesh.rotation.y = -a + Math.PI / 2;
-          showcaseGroup.add(tickMesh);
-        }
-
-        // 4. Three angled LED motorsport light-arches framing the car
-        const trussMat = new THREE.MeshStandardMaterial({
-          color: 0x161c27,
-          roughness: 0.5,
-          metalness: 0.78,
-        });
-        const warmLedMat = new THREE.MeshBasicMaterial({ color: 0xfde68a });
-        const coolLedMat = new THREE.MeshBasicMaterial({ color: 0x7dd3fc });
-        const archConfigs = [
-          { z: -7.5, span: 15.5, h: 6.2, tilt: 0.14, mat: warmLedMat },
-          { z: -14.0, span: 19.2, h: 7.4, tilt: 0.08, mat: coolLedMat },
-          { z: -21.5, span: 23.0, h: 8.6, tilt: 0.04, mat: warmLedMat },
-        ];
-        for (const cfg of archConfigs) {
-          const arch = new THREE.Group();
-          arch.position.set(0, 0, cfg.z);
-          arch.rotation.x = cfg.tilt;
-          const half = cfg.span * 0.5;
-          const postL = new THREE.Mesh(new THREE.BoxGeometry(0.38, cfg.h, 0.42), trussMat);
-          postL.position.set(-half, cfg.h * 0.5 - 0.18, 0);
-          const postR = new THREE.Mesh(new THREE.BoxGeometry(0.38, cfg.h, 0.42), trussMat);
-          postR.position.set(half, cfg.h * 0.5 - 0.18, 0);
-          const beam = new THREE.Mesh(new THREE.BoxGeometry(cfg.span + 0.45, 0.4, 0.45), trussMat);
-          beam.position.set(0, cfg.h - 0.18, 0);
-          const ledH = new THREE.Mesh(new THREE.BoxGeometry(cfg.span * 0.78, 0.08, 0.12), cfg.mat);
-          ledH.position.set(0, cfg.h - 0.42, 0.08);
-          const ledL = new THREE.Mesh(new THREE.BoxGeometry(0.08, cfg.h * 0.7, 0.12), cfg.mat);
-          ledL.position.set(-half + 0.24, cfg.h * 0.48, 0.1);
-          const ledR = new THREE.Mesh(new THREE.BoxGeometry(0.08, cfg.h * 0.7, 0.12), cfg.mat);
-          ledR.position.set(half - 0.24, cfg.h * 0.48, 0.1);
-          arch.add(postL, postR, beam, ledH, ledL, ledR);
-          showcaseGroup.add(arch);
-        }
-
-        // 5. Fresnel-softened volumetric spotlight cones (arena + overhead car key shafts)
-        showcaseVolumetricGroup = new THREE.Group();
-        const beamGroupL = new THREE.Group();
-        beamGroupL.position.set(-14, 0, -24);
-        const beamGroupR = new THREE.Group();
-        beamGroupR.position.set(14, 0, -24);
-        const beamGeo = new THREE.ConeGeometry(5.6, 42, 24, 1, true);
-        beamGeo.translate(0, 21, 0);
-        const beamMatCyan = createVolumetricConeMaterial(0x38bdf8, 0.14);
-        const beamMatAmber = createVolumetricConeMaterial(0xf59e0b, 0.14);
-        showcaseVolumetricMats.push(beamMatCyan, beamMatAmber);
-        beamGroupL.add(new THREE.Mesh(beamGeo, beamMatCyan));
-        beamGroupR.add(new THREE.Mesh(beamGeo, beamMatAmber));
-        beamGroupL.rotation.z = -0.32;
-        beamGroupR.rotation.z = 0.28;
-        showcaseVolumetricGroup.add(beamGroupL, beamGroupR);
-
-        // Two subtle overhead studio shafts illuminating the turntable car
-        const heroBeamGeo = new THREE.ConeGeometry(4.4, 9.5, 24, 1, true);
-        heroBeamGeo.translate(0, -4.75, 0);
-        const heroMatWarm = createVolumetricConeMaterial(0xffedd5, 0.085);
-        const heroMatCool = createVolumetricConeMaterial(0x7dd3fc, 0.075);
-        showcaseVolumetricMats.push(heroMatWarm, heroMatCool);
-        const heroShaftL = new THREE.Mesh(heroBeamGeo, heroMatWarm);
-        heroShaftL.position.set(-2.6, 8.2, -1.6);
-        heroShaftL.rotation.set(0.18, 0, -0.28);
-        const heroShaftR = new THREE.Mesh(heroBeamGeo, heroMatCool);
-        heroShaftR.position.set(2.8, 8.2, 1.8);
-        heroShaftR.rotation.set(-0.18, 0, 0.28);
-        showcaseVolumetricGroup.add(heroShaftL, heroShaftR);
-        showcaseVolumetricGroup.visible = currentVolumetricEnabled;
-        showcaseGroup.add(showcaseVolumetricGroup);
-
-        // 6. Rich illuminated city skyline semicircle with aviation beacons
-        const winTex = createSkyscraperWindowsTexture();
-        const beaconMat = new THREE.MeshBasicMaterial({ color: 0xef4444 });
-        const beaconGeo = new THREE.SphereGeometry(0.28, 6, 6);
-        const towerDefs = [
-          { a: -2.65, r: 44, w: 9, h: 32, d: 9 },
-          { a: -2.35, r: 48, w: 11, h: 48, d: 10 },
-          { a: -2.08, r: 42, w: 8, h: 28, d: 8 },
-          { a: -1.82, r: 52, w: 13, h: 58, d: 12 },
-          { a: -1.58, r: 58, w: 14, h: 66, d: 12 },
-          { a: -1.32, r: 46, w: 10, h: 42, d: 10 },
-          { a: -1.04, r: 50, w: 12, h: 54, d: 11 },
-          { a: -0.78, r: 44, w: 9, h: 34, d: 9 },
-          { a: -0.52, r: 48, w: 11, h: 45, d: 10 },
-          { a: 0.45, r: 46, w: 10, h: 30, d: 9 },
-          { a: 0.85, r: 52, w: 12, h: 44, d: 11 },
-          { a: 1.38, r: 54, w: 13, h: 38, d: 12 },
-          { a: 1.98, r: 50, w: 11, h: 36, d: 10 },
-          { a: 2.55, r: 46, w: 10, h: 28, d: 9 },
-        ];
-        for (let i = 0; i < towerDefs.length; i++) {
-          const td = towerDefs[i];
-          const tx = Math.cos(td.a) * td.r;
-          const tz = Math.sin(td.a) * td.r;
-          const tMat = new THREE.MeshStandardMaterial({
-            color: i % 3 === 0 ? 0x162032 : 0x1c2331,
-            emissive: 0xffffff,
-            emissiveMap: winTex,
-            emissiveIntensity: 0.85,
-            roughness: 0.45,
-            metalness: 0.6,
-          });
-          const body = new THREE.Mesh(new THREE.BoxGeometry(td.w, td.h, td.d), tMat);
-          body.position.set(tx, td.h * 0.5 - 6, tz);
-          body.lookAt(0, td.h * 0.5 - 6, 0);
-          showcaseGroup.add(body);
-
-          if (td.h >= 40) {
-            const crown = new THREE.Mesh(new THREE.BoxGeometry(td.w * 0.68, 3.2, td.d * 0.68), trussMat);
-            crown.position.set(tx, td.h - 4.4, tz);
-            showcaseGroup.add(crown);
-            const beacon = new THREE.Mesh(beaconGeo, beaconMat);
-            beacon.position.set(tx, td.h - 1.6, tz);
-            showcaseGroup.add(beacon);
-          }
-        }
-
-        // 7. Ambient glowing ember / dust motes
-        const moteCount = isSoftwareGl ? 36 : 90;
-        const motePositions = new Float32Array(moteCount * 3);
-        const moteColors = new Float32Array(moteCount * 3);
-        for (let i = 0; i < moteCount; i++) {
-          const rad = 4 + Math.random() * 22;
-          const ang = Math.random() * Math.PI * 2;
-          motePositions[i * 3] = Math.cos(ang) * rad;
-          motePositions[i * 3 + 1] = 0.4 + Math.random() * 8.5;
-          motePositions[i * 3 + 2] = Math.sin(ang) * rad;
-          const isAmber = i % 3 !== 0;
-          moteColors[i * 3] = isAmber ? 0.98 : 0.28;
-          moteColors[i * 3 + 1] = isAmber ? 0.68 : 0.78;
-          moteColors[i * 3 + 2] = isAmber ? 0.18 : 0.98;
-        }
-        const moteGeo = new THREE.BufferGeometry();
-        moteGeo.setAttribute('position', new THREE.BufferAttribute(motePositions, 3));
-        moteGeo.setAttribute('color', new THREE.BufferAttribute(moteColors, 3));
-        const moteCanvas = document.createElement('canvas');
-        moteCanvas.width = 64;
-        moteCanvas.height = 64;
-        const mCtx = moteCanvas.getContext('2d')!;
-        const mGrad = mCtx.createRadialGradient(32, 32, 0, 32, 32, 32);
-        mGrad.addColorStop(0.0, 'rgba(255,255,255,1.0)');
-        mGrad.addColorStop(0.32, 'rgba(255,255,255,0.65)');
-        mGrad.addColorStop(1.0, 'rgba(255,255,255,0.0)');
-        mCtx.fillStyle = mGrad;
-        mCtx.fillRect(0, 0, 64, 64);
-        const moteTex = new THREE.CanvasTexture(moteCanvas);
-        showcaseTexturesToDispose.push(moteTex);
-
-        const moteMat = new THREE.PointsMaterial({
-          size: 0.24,
-          map: moteTex,
-          vertexColors: true,
-          transparent: true,
-          opacity: 0.62,
-          depthWrite: false,
-          blending: THREE.AdditiveBlending,
-        });
-        const motes = new THREE.Points(moteGeo, moteMat);
-        showcaseGroup.add(motes);
-
-        // 7b. Overhead motorsport studio halo & outer light pillars (radius >= 15.8m so camera orbit never clips)
-        const canopyGeo = new THREE.TorusGeometry(6.6, 0.085, 10, 64);
-        const canopyMat = new THREE.MeshBasicMaterial({ color: 0xf8fafc });
-        const canopyRing = new THREE.Mesh(canopyGeo, canopyMat);
-        canopyRing.rotation.x = Math.PI / 2;
-        canopyRing.position.y = 5.4;
-        showcaseGroup.add(canopyRing);
-
-        const canopyOuter = new THREE.Mesh(
-          new THREE.TorusGeometry(7.05, 0.14, 10, 64),
-          trussMat,
-        );
-        canopyOuter.rotation.x = Math.PI / 2;
-        canopyOuter.position.y = 5.52;
-        showcaseGroup.add(canopyOuter);
-
-        for (let i = 0; i < 6; i++) {
-          const ang = (i / 6) * Math.PI * 2 + Math.PI / 6;
-          const px = Math.cos(ang) * 16.5;
-          const pz = Math.sin(ang) * 16.5;
-          const col = new THREE.Mesh(new THREE.BoxGeometry(0.55, 6.2, 0.55), trussMat);
-          col.position.set(px, 2.9, pz);
-          col.lookAt(0, 2.9, 0);
-          showcaseGroup.add(col);
-          const strip = new THREE.Mesh(
-            new THREE.BoxGeometry(0.14, 4.6, 0.12),
-            i % 2 === 0 ? warmLedMat : coolLedMat,
-          );
-          strip.position.set(Math.cos(ang) * 16.15, 2.8, Math.sin(ang) * 16.15);
-          strip.lookAt(0, 2.8, 0);
-          showcaseGroup.add(strip);
-        }
-
-        // Save animated handles
-        showcaseGroup.userData.beamGroupL = beamGroupL;
-        showcaseGroup.userData.beamGroupR = beamGroupR;
-        showcaseGroup.userData.amberRingMat = amberRingMat;
-        showcaseGroup.userData.cyanRingMat = cyanRingMat;
-        showcaseGroup.userData.motes = motes;
-
         scene.add(showcaseGroup);
       }
 
@@ -1171,6 +817,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           customPaintHex: targetColor,
           customLivery: targetLivery,
           isSoftwareGl,
+          disableShadows: isSoftwareGl || !perf.shadowsEnabled,
           forceLod0: true,
         });
         showcaseGroup.add(showcaseCarRig.root);
@@ -1186,15 +833,51 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         showcaseLiveryKey = livKey;
       }
 
-      scene.background = new THREE.Color('#0c1222');
-      scene.fog = new THREE.FogExp2('#161b30', 0.0085);
-      keyLight.color.setHex(0xfff4e0);
-      keyLight.intensity = 2.45;
-      rimLight.color.setHex(0x38bdf8);
-      rimLight.intensity = 1.65;
+      // Park player's other owned cars on the hydraulic lift, over the inspection pit, and in side bays!
+      const progSnap = progressRef.current;
+      const curMode = modeRef.current;
+      const isFreeGarageMode = curMode === 'sandbox' || curMode === 'training' || curMode === 'drift_tutorial';
+      const bgIds = selectGarageBackgroundCars(
+        progSnap.ownedCars,
+        targetCarId,
+        isFreeGarageMode,
+        perf.maxGarageBgCars,
+      );
+      const nextBgKey = bgIds
+        .map((id) => `${id}:${progSnap.carColors?.[id] ?? ''}:${progSnap.carLiveries?.[id]?.rimColor ?? ''}`)
+        .join('|');
+      if (nextBgKey !== garageBgKey) {
+        disposeGarageBgRigs();
+        garageBgKey = nextBgKey;
+        for (let i = 0; i < bgIds.length && i < GARAGE_CAR_SLOTS.length; i++) {
+          const slot = GARAGE_CAR_SLOTS[i];
+          const bgId = bgIds[i];
+          const bgRig = createV7VehicleRig(bgId, {
+            shadowDiscMap: textures.shadowDiscMap,
+            rideHeightDrop: 0.01,
+            customPaintHex: progSnap.carColors?.[bgId],
+            customLivery: progSnap.carLiveries?.[bgId],
+            isSoftwareGl,
+            disableShadows: true,
+            forceLod0: false,
+            preferLod1: true,
+          });
+          bgRig.root.position.set(slot.x, slot.y, slot.z);
+          bgRig.root.rotation.y = slot.rotY;
+          showcaseGroup.add(bgRig.root);
+          garageBgRigs.push(bgRig);
+        }
+      }
+
+      scene.background = new THREE.Color('#131922');
+      scene.fog = new THREE.Fog('#131922', 20, 44);
+      keyLight.color.setHex(0xfff5e4);
+      keyLight.intensity = 2.05;
+      rimLight.color.setHex(0x93c5fd);
+      rimLight.intensity = 1.05;
       hemiLight.color.setHex(0xdbeafe);
-      hemiLight.groundColor.setHex(0x3b4458);
-      hemiLight.intensity = 1.05;
+      hemiLight.groundColor.setHex(0x3a3f4a);
+      hemiLight.intensity = perf.isMobile || isSoftwareGl ? 1.38 : 1.12;
     };
 
     const disposeWorldGroup = () => {
@@ -1361,43 +1044,58 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         racingLineMesh = null;
       }
       racingLineColorAccum = 0;
-      // Atmospheric volumetric light shafts tinted to track mood (toggled by settings.volumetricLightEnabled)
-      trackVolumetricGroup = new THREE.Group();
-      const shaftColor =
-        track.theme === 'katowice_night'
-          ? 0x60a5fa
-          : track.isElevatedZelbet
-            ? 0xfbbf24
-            : track.theme === 'bieszczady'
-              ? 0xfde68a
-              : track.theme === 'mazury_lake'
-                ? 0xbae6fd
-                : track.theme === 'silesia_gp'
-                  ? 0xe2e8f0
-                  : track.theme === 'tatry_alpine' || track.theme === 'coastal_hel'
-                    ? 0xe0f2fe
-                    : track.theme === 'parking_bestia' || track.theme === 'parking_galeria' || track.theme === 'drift_academy'
-                      ? 0x93c5fd
-                      : 0xffe6b0;
-      const shaftOpacity = track.theme === 'katowice_night' ? 0.08 : 0.062;
-      const shaftGeo = new THREE.ConeGeometry(24, 155, 18, 1, true);
-      shaftGeo.translate(0, -77.5, 0);
-      const shaftCount = 6;
-      const stride = Math.max(1, Math.floor(spline.samples.length / shaftCount));
-      for (let i = 0; i < shaftCount; i++) {
-        const s = spline.samples[(i * stride) % spline.samples.length];
-        const sMat = createVolumetricConeMaterial(
-          track.theme === 'katowice_night' && i % 2 === 1 ? 0xf59e0b : shaftColor,
-          shaftOpacity,
-        );
-        trackVolumetricMats.push(sMat);
-        const shaft = new THREE.Mesh(shaftGeo, sMat);
-        shaft.position.set(s.x + (i % 2 === 0 ? 22 : -22), s.y + 118, s.z);
-        shaft.rotation.set(0.18, 0, -0.34);
-        trackVolumetricGroup.add(shaft);
+      // Scale track fog tighter on mobile so clipped far geometry fades seamlessly
+      if (scene.fog instanceof THREE.Fog && perf.fogScale < 1) {
+        scene.fog.near *= perf.fogScale;
+        scene.fog.far *= perf.fogScale;
       }
-      trackVolumetricGroup.visible = currentVolumetricEnabled;
-      worldGroup.add(trackVolumetricGroup);
+
+      // Atmospheric volumetric light shafts tinted to track mood (skipped on mobile)
+      if (perf.volumetricEnabled) {
+        trackVolumetricGroup = new THREE.Group();
+        const shaftColor =
+          track.theme === 'katowice_night'
+            ? 0x60a5fa
+            : track.isElevatedZelbet
+              ? 0xfbbf24
+              : track.theme === 'bieszczady'
+                ? 0xfde68a
+                : track.theme === 'mazury_lake'
+                  ? 0xbae6fd
+                  : track.theme === 'silesia_gp'
+                    ? 0xe2e8f0
+                    : track.theme === 'tatry_alpine' || track.theme === 'coastal_hel'
+                      ? 0xe0f2fe
+                      : track.theme === 'parking_bestia' || track.theme === 'parking_galeria' || track.theme === 'drift_academy'
+                        ? 0x93c5fd
+                        : 0xffe6b0;
+        const shaftOpacity = track.theme === 'katowice_night' ? 0.08 : 0.062;
+        const shaftGeo = new THREE.ConeGeometry(24, 155, 18, 1, true);
+        shaftGeo.translate(0, -77.5, 0);
+        const shaftCount = 6;
+        const stride = Math.max(1, Math.floor(spline.samples.length / shaftCount));
+        for (let i = 0; i < shaftCount; i++) {
+          const s = spline.samples[(i * stride) % spline.samples.length];
+          const sMat = createVolumetricConeMaterial(
+            track.theme === 'katowice_night' && i % 2 === 1 ? 0xf59e0b : shaftColor,
+            shaftOpacity,
+          );
+          trackVolumetricMats.push(sMat);
+          const shaft = new THREE.Mesh(shaftGeo, sMat);
+          shaft.position.set(s.x + (i % 2 === 0 ? 22 : -22), s.y + 118, s.z);
+          shaft.rotation.set(0.18, 0, -0.34);
+          trackVolumetricGroup.add(shaft);
+        }
+        trackVolumetricGroup.visible = currentVolumetricEnabled;
+        worldGroup.add(trackVolumetricGroup);
+      } else {
+        trackVolumetricGroup = null;
+      }
+
+      if (!perf.ambientParticlesEnabled) {
+        const ambSkip = worldGroup.userData.ambientParticles as { points: THREE.Points } | undefined;
+        if (ambSkip) ambSkip.points.visible = false;
+      }
 
       scene.add(worldGroup);
 
@@ -1424,6 +1122,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         customPaintHex: customColor,
         customLivery,
         isSoftwareGl,
+        disableShadows: isSoftwareGl || !perf.shadowsEnabled,
         forceLod0: true,
       });
       playerRig.root.rotation.order = 'YXZ';
@@ -1446,8 +1145,10 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           shadowDiscMap: textures.shadowDiscMap,
           rideHeightDrop: 0.02,
           isSoftwareGl,
+          disableShadows: true,
           isGhost: true,
           forceLod0: false,
+          preferLod1: perf.preferLod1ForRivals,
         });
         ghostRig.root.rotation.order = 'YXZ';
         const f0 = activeSavedGhost.frames[0];
@@ -1472,7 +1173,9 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             rideHeightDrop: 0.02,
             customPaintHex: rp.color,
             isSoftwareGl,
+            disableShadows: isSoftwareGl || !perf.shadowsEnabled,
             forceLod0: false,
+            preferLod1: perf.preferLod1ForRivals,
           });
           rig.root.rotation.order = 'YXZ';
           rig.root.position.set(playerSim.x, playerSim.y, playerSim.z);
@@ -1488,7 +1191,9 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           rideHeightDrop: 0.02,
           customPaintHex: '#7f1d1d',
           isSoftwareGl,
+          disableShadows: isSoftwareGl || !perf.shadowsEnabled,
           forceLod0: false,
+          preferLod1: perf.preferLod1ForRivals,
         });
         bossRig.root.rotation.order = 'YXZ';
         bossRig.root.position.set(boss.x, boss.y, boss.z);
@@ -1504,7 +1209,9 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             shadowDiscMap: textures.shadowDiscMap,
             rideHeightDrop: 0.02,
             isSoftwareGl,
+            disableShadows: isSoftwareGl || !perf.shadowsEnabled,
             forceLod0: false,
+            preferLod1: perf.preferLod1ForRivals,
           });
           rig.root.rotation.order = 'YXZ';
           rig.root.position.set(r.x, r.y, r.z);
@@ -1726,8 +1433,9 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     let prevShowcaseView: 'title' | 'hub' | 'garage' | 'none' = 'none';
 
     const clampOrbit = () => {
-      orbitTargetPitch = Math.max(0.12, Math.min(1.12, orbitTargetPitch));
-      orbitTargetDist = Math.max(3.6, Math.min(13.5, orbitTargetDist));
+      // Keep camera safely inside enclosed Żelbet Garage walls (±14.5m x ±12.5m) & below roof trusses
+      orbitTargetPitch = Math.max(0.09, Math.min(0.66, orbitTargetPitch));
+      orbitTargetDist = Math.max(3.9, Math.min(9.9, orbitTargetDist));
     };
 
     const onOrbitPointerDown = (e: PointerEvent) => {
@@ -1881,9 +1589,6 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       applyGraphicsSettings(progNow.settings, isOnTrackNow);
       volumetricTime += dt;
       if (currentVolumetricEnabled) {
-        for (let i = 0; i < showcaseVolumetricMats.length; i++) {
-          showcaseVolumetricMats[i].uniforms.uTime.value = volumetricTime;
-        }
         for (let i = 0; i < trackVolumetricMats.length; i++) {
           trackVolumetricMats[i].uniforms.uTime.value = volumetricTime;
         }
@@ -1901,19 +1606,23 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         });
       }
       if (gp.connected) {
-        if (gp.pausePressed) {
-          if (curScreen === 'title') {
-            onGamepadConfirmRef.current?.();
-          } else {
-            onGamepadPauseRef.current?.();
-          }
-        } else if (gp.confirmPressed && (curScreen === 'title' || (curScreen === 'playing' && introCutsceneSec > 0))) {
-          onGamepadConfirmRef.current?.();
-        }
         if (curScreen === 'playing') {
+          if (gp.pausePressed) {
+            onGamepadPauseRef.current?.();
+          } else if (gp.confirmPressed && introCutsceneSec > 0) {
+            onGamepadConfirmRef.current?.();
+          }
           if (gp.cameraPressed) onCycleCameraRef.current?.();
           if (gp.transmissionPressed) onToggleTransmissionRef.current?.();
           if (gp.recoverPressed) recoverQueued = true;
+          if (gp.finishDriftPressed) {
+            const activeTrackId = modeRef.current === 'drift_tutorial' ? 'drift_academy' : trackIdRef.current;
+            if (playerSim && TRACK_CATALOG[activeTrackId].eventType === 'drift' && !runReported && modeRef.current !== 'drift_tutorial') {
+              playerSim.finished = true;
+              playerSim.finishTimeSec = elapsedRaceSec;
+              finalizeAndReportRun(playerSim);
+            }
+          }
         }
       }
 
@@ -1965,15 +1674,15 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         if (prevShowcaseView !== viewKey) {
           prevShowcaseView = viewKey;
           if (viewKey === 'garage') {
-            orbitTargetDist = 6.25;
-            orbitTargetPitch = 0.28;
+            orbitTargetDist = 6.15;
+            orbitTargetPitch = 0.25;
           } else if (viewKey === 'hub') {
-            // Pull back so narrowed left tracks panel & right car panel leave the hero car cleanly unobstructed!
-            orbitTargetDist = 9.15;
-            orbitTargetPitch = 0.26;
+            // Pull back cleanly inside the garage so hero car + lift car + pit car stay framed
+            orbitTargetDist = 8.45;
+            orbitTargetPitch = 0.23;
           } else {
-            orbitTargetDist = 6.95;
-            orbitTargetPitch = 0.22;
+            orbitTargetDist = 7.45;
+            orbitTargetPitch = 0.19;
           }
         }
 
@@ -1989,8 +1698,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           if (gCmd.resetNonce !== activeResetCmdNonce) {
             activeResetCmdNonce = gCmd.resetNonce;
             orbitTargetYaw = 0.65;
-            orbitTargetPitch = 0.28;
-            orbitTargetDist = 6.25;
+            orbitTargetPitch = 0.25;
+            orbitTargetDist = 6.15;
             lastOrbitInteractSec = nowMs * 0.001;
           }
           if (gCmd.autoRotateNonce !== activeAutoCmdNonce) {
@@ -1999,16 +1708,32 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           }
         }
 
+        // Gamepad Right Stick orbits & LT/RT zooms the 3D showroom camera smoothly in Garage
+        if (viewKey === 'garage' && gp.connected) {
+          if (Math.abs(gp.rightStickX) > 0.04 || Math.abs(gp.rightStickY) > 0.04) {
+            orbitTargetYaw -= gp.rightStickX * dt * 2.4;
+            orbitTargetPitch += gp.rightStickY * dt * 1.15;
+            clampOrbit();
+            lastOrbitInteractSec = nowMs * 0.001;
+          }
+          if (gp.throttle > 0.08 || gp.brake > 0.08) {
+            orbitTargetDist += (gp.brake - gp.throttle) * dt * 4.2;
+            clampOrbit();
+            lastOrbitInteractSec = nowMs * 0.001;
+          }
+        }
+
         if (viewKey === 'title') {
-          showcaseAngle += dt * 0.22;
-          orbitTargetYaw = showcaseAngle;
-          orbitTargetPitch = 0.21 + Math.sin(showcaseAngle * 0.7) * 0.03;
+          showcaseAngle += dt * 0.14;
+          // Gentle sweeping arc showcasing hero car with lift & service pit in background
+          orbitTargetYaw = 0.62 + Math.sin(showcaseAngle) * 0.58;
+          orbitTargetPitch = 0.19 + Math.sin(showcaseAngle * 0.8) * 0.025;
         } else {
           const idleSec = nowMs * 0.001 - lastOrbitInteractSec;
           if (!isDraggingOrbit && idleSec >= 10.0) {
             // Resume gentle auto-rotation smoothly after 10 seconds of no manual camera interaction
             const ramp = Math.min(1, (idleSec - 10.0) / 1.5);
-            orbitTargetYaw += dt * (viewKey === 'garage' ? 0.24 : 0.2) * ramp;
+            orbitTargetYaw += dt * (viewKey === 'garage' ? 0.22 : 0.16) * ramp;
           }
           showcaseAngle = orbitTargetYaw;
         }
@@ -2020,46 +1745,26 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
 
         const horizR = Math.cos(orbitPitch) * orbitDist;
         const camX = Math.cos(orbitYaw) * horizR;
-        const camY = Math.max(0.8, 0.55 + Math.sin(orbitPitch) * orbitDist);
+        const camY = Math.max(0.85, Math.min(5.4, 0.55 + Math.sin(orbitPitch) * orbitDist));
         const camZ = Math.sin(orbitYaw) * horizR;
         camera.position.set(camX, camY, camZ);
         if (viewKey === 'title') {
-          camera.lookAt(-Math.sin(orbitYaw) * 1.45, 0.62, Math.cos(orbitYaw) * 1.45);
+          camera.lookAt(-Math.sin(orbitYaw) * 0.85, 0.88, Math.cos(orbitYaw) * 0.55 - 1.2);
         } else {
-          camera.lookAt(0, 0.68, 0);
+          camera.lookAt(0, 0.78, -0.8);
         }
 
-        // Dynamic showroom fill light follows camera gently so every car angle is brightly lit
-        showroomFillLight.intensity = viewKey === 'garage' ? 7.2 : 4.8;
-        showroomFillLight.position.set(camX * 0.75, camY + 1.6, camZ * 0.75);
+        // Dynamic showroom fill light follows camera gently so every car angle is brightly lit without floor glare
+        showroomFillLight.intensity = viewKey === 'garage' ? 3.8 : 2.8;
+        showroomFillLight.position.set(camX * 0.9, camY + 2.4, camZ * 0.9);
 
-        if (showcaseGroup) {
-          const bL = showcaseGroup.userData.beamGroupL as THREE.Group | undefined;
-          const bR = showcaseGroup.userData.beamGroupR as THREE.Group | undefined;
-          if (bL) bL.rotation.z = -0.32 + Math.sin(showcaseAngle * 1.15) * 0.24;
-          if (bR) bR.rotation.z = 0.28 + Math.cos(showcaseAngle * 0.95) * 0.24;
-          const aMat = showcaseGroup.userData.amberRingMat as THREE.MeshStandardMaterial | undefined;
-          const cMat = showcaseGroup.userData.cyanRingMat as THREE.MeshStandardMaterial | undefined;
-          if (aMat) aMat.emissiveIntensity = 1.9 + Math.sin(showcaseAngle * 2.2) * 0.35;
-          if (cMat) cMat.emissiveIntensity = 1.65 + Math.cos(showcaseAngle * 1.8) * 0.3;
-          const motes = showcaseGroup.userData.motes as THREE.Points | undefined;
-          if (motes) {
-            motes.rotation.y += dt * 0.08;
-            const posAttr = motes.geometry.getAttribute('position') as THREE.BufferAttribute;
-            const arr = posAttr.array as Float32Array;
-            for (let i = 1; i < arr.length; i += 3) {
-              arr[i] += dt * 0.35;
-              if (arr[i] > 9.0) arr[i] = 0.4;
-            }
-            posAttr.needsUpdate = true;
-          }
-        }
+        garageBundle?.update(dt, volumetricTime);
 
         if (showcaseCarRig) {
-          showcaseCarRig.updateWheels(dt, 0, Math.sin(showcaseAngle * 0.45) * 0.08);
+          showcaseCarRig.updateWheels(dt, 0, Math.sin(volumetricTime * 0.55) * 0.08);
         }
-        keyLight.position.set(14, 22, 12);
-        keyLight.target.position.set(0, 0, 0);
+        keyLight.position.set(10, 18, 12);
+        keyLight.target.position.set(0, 0, -2);
         audio.updateContinuous(800, 7000, 0, 0, 0, true);
       } else if (playerSim && playerRig && currentSpline) {
         prevShowcaseView = 'none';
@@ -2193,6 +1898,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
                   gamepad.rumble(0.28, 0.14, 120);
                 } else if (ev === 'przekladka') {
                   gamepad.rumble(0.2, 0.1, 90);
+                } else if (ev === 'shift') {
+                  gamepad.rumble(0.14, 0.08, 55);
                 }
               }
             }
@@ -2302,8 +2009,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
                 ghostRig.root.rotation.z = gPose.p;
                 ghostRig.bodyGroup.rotation.x = gPose.r;
                 const gDist = ghostRig.root.position.distanceTo(camera.position);
-                if (ghostRig.activeLod === 0 && gDist > 46) ghostRig.setLod(true);
-                else if (ghostRig.activeLod === 1 && gDist < 38) ghostRig.setLod(false);
+                if (ghostRig.activeLod === 0 && gDist > perf.lod1SwitchDistM) ghostRig.setLod(true);
+                else if (ghostRig.activeLod === 1 && gDist < perf.lod1RecoverDistM) ghostRig.setLod(false);
                 ghostRig.updateWheels(dt, 18, 0);
               } else {
                 ghostRig.root.visible = false;
@@ -2381,8 +2088,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
 
             // Distance-based LOD1 switching with hysteresis to eliminate flickering
             const rDist = rig.root.position.distanceTo(camera.position);
-            if (rig.activeLod === 0 && rDist > 46) rig.setLod(true);
-            else if (rig.activeLod === 1 && rDist < 38) rig.setLod(false);
+            if (rig.activeLod === 0 && rDist > perf.lod1SwitchDistM) rig.setLod(true);
+            else if (rig.activeLod === 1 && rDist < perf.lod1RecoverDistM) rig.setLod(false);
           }
 
           // Real-Time Multiplayer Pose Streaming & Remote Car Interpolation
@@ -2413,7 +2120,9 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
                   rideHeightDrop: 0.02,
                   customPaintHex: rp.color,
                   isSoftwareGl,
+                  disableShadows: isSoftwareGl || !perf.shadowsEnabled,
                   forceLod0: false,
+                  preferLod1: perf.preferLod1ForRivals,
                 });
                 rig.root.rotation.order = 'YXZ';
                 worldGroup.add(rig.root);
@@ -2442,8 +2151,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
               rig.setBraking(pose.braking);
 
               const mDist = rig.root.position.distanceTo(camera.position);
-              if (rig.activeLod === 0 && mDist > 46) rig.setLod(true);
-              else if (rig.activeLod === 1 && mDist < 38) rig.setLod(false);
+              if (rig.activeLod === 0 && mDist > perf.lod1SwitchDistM) rig.setLod(true);
+              else if (rig.activeLod === 1 && mDist < perf.lod1RecoverDistM) rig.setLod(false);
 
               if (mpActive.collisionsEnabled !== false && !countdownActive && !playerSim.fallingOff && !pose.finished) {
                 resolveCarToCarCollision(
@@ -2464,17 +2173,18 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           const isWetSurface = playerSim.inWater || playerSim.dominantSurface === 'wet_asphalt';
           const isSprayEmit = isWetSurface && speedKmh > 14 && !playerSim.fallingOff;
           const emitSmoke =
-            currentGraphicsQuality !== 'low' &&
+            (perf.isMobile ? false : currentGraphicsQuality !== 'low') &&
             (playerSim.isDrifting || isSpinningWheels || isSprayEmit || (inputs.handbrake && speedKmh > 18)) &&
             !playerSim.fallingOff;
           if (emitSmoke) {
-            const burstCount = isSprayEmit ? 3 : playerSim.isDrifting ? 2 : 1;
+            const rawBurst = isSprayEmit ? 3 : playerSim.isDrifting ? 2 : 1;
+            const burstCount = Math.max(1, Math.round(rawBurst * perf.smokeBurstScale));
             const drivenFront = stats.drivetrain === 'FWD' && isSpinningWheels && !playerSim.isDrifting;
             const axleSign = drivenFront ? 1.2 : -1.3;
             for (let b = 0; b < burstCount; b++) {
               const p = smokePool[smokeCursor];
               const idx = smokeCursor;
-              smokeCursor = (smokeCursor + 1) % SMOKE_POOL_SIZE;
+              smokeCursor = (smokeCursor + 1) % perf.smokePoolActive;
               p.active = true;
               const sideSpread = b === 0 ? (Math.random() - 0.5) * 1.15 : (b % 2 === 0 ? -0.95 : 0.95);
               p.x = playerSim.x + Math.cos(playerSim.heading) * axleSign + sideSpread;
@@ -2504,7 +2214,12 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
 
             if (!playerSim.inWater && !isSprayEmit) {
               skidEmitAccum += dt;
-              if (skidEmitAccum >= (currentGraphicsQuality === 'medium' ? 0.08 : 0.045)) {
+              const skidInterval = perf.isMobile
+                ? perf.skidEmitIntervalSec
+                : currentGraphicsQuality === 'medium'
+                  ? 0.08
+                  : perf.skidEmitIntervalSec;
+              if (skidEmitAccum >= skidInterval) {
                 skidEmitAccum = 0;
                 const carDims = CAR_CATALOG[cId].dimensions;
                 const axleDist = drivenFront ? -carDims.wheelBase * 0.5 : carDims.wheelBase * 0.5;
@@ -2531,9 +2246,11 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             }
           }
 
-          for (let i = 0; i < SMOKE_POOL_SIZE; i++) {
+          let anySmokeActive = false;
+          for (let i = 0; i < perf.smokePoolActive; i++) {
             const p = smokePool[i];
             if (p.active) {
+              anySmokeActive = true;
               p.age += dt;
               if (p.age >= p.maxAge) {
                 p.active = false;
@@ -2549,14 +2266,19 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
                 _dummyObj.rotation.set(0, 0, 0);
                 _dummyObj.scale.set(s, s, s);
               }
-            } else {
+              _dummyObj.updateMatrix();
+              smokeMesh.setMatrixAt(i, _dummyObj.matrix);
+            } else if (smokeHadActive) {
               _dummyObj.position.set(0, -200, 0);
               _dummyObj.scale.set(0.01, 0.01, 0.01);
+              _dummyObj.updateMatrix();
+              smokeMesh.setMatrixAt(i, _dummyObj.matrix);
             }
-            _dummyObj.updateMatrix();
-            smokeMesh.setMatrixAt(i, _dummyObj.matrix);
           }
-          smokeMesh.instanceMatrix.needsUpdate = true;
+          if (anySmokeActive || smokeHadActive) {
+            smokeMesh.instanceMatrix.needsUpdate = true;
+            smokeHadActive = anySmokeActive;
+          }
 
           let debrisDirty = false;
           for (let i = 0; i < DEBRIS_POOL_SIZE; i++) {
@@ -2874,7 +2596,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
               speedY: number;
             }
           | undefined;
-        if (aw) {
+        if (aw && perf.waterAnimEnabled) {
           if (aw.map) {
             aw.map.offset.x = (aw.map.offset.x + aw.speedX * dt) % 1;
             aw.map.offset.y = (aw.map.offset.y + aw.speedY * dt) % 1;
@@ -2898,7 +2620,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
               maxY: number;
             }
           | undefined;
-        if (amb) {
+        if (amb && perf.ambientParticlesEnabled) {
           const posAttr = amb.points.geometry.getAttribute('position') as THREE.BufferAttribute;
           const arr = posAttr.array as Float32Array;
           const vel = amb.velocities;
@@ -2923,7 +2645,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         }
       }
 
-      if (composer && !isSoftwareGl && (ssaoPass?.enabled || bloomPass?.enabled)) {
+      if (composer && !isSoftwareGl && perf.usePostProcessing && (ssaoPass?.enabled || bloomPass?.enabled)) {
         composer.render();
       } else {
         renderer.render(scene, camera);
@@ -2956,14 +2678,13 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       renderer.domElement.removeEventListener('webglcontextrestored', onContextRestored);
       audio.dispose();
       disposeWorldGroup();
+      disposeGarageBgRigs();
       if (showcaseCarRig) {
         showcaseGroup?.remove(showcaseCarRig.root);
         showcaseCarRig.dispose();
         showcaseCarRig = null;
       }
-      for (const m of showcaseVolumetricMats) {
-        m.dispose();
-      }
+      garageBundle = null;
       for (const m of trackVolumetricMats) {
         m.dispose();
       }

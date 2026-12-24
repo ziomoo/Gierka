@@ -15,6 +15,7 @@ import {
   Wrench,
 } from 'lucide-react';
 import { TRACK_CATALOG } from '../game/catalog';
+import { GamepadStatus, getGamepadGlyphs } from '../game/gamepad';
 import { CAR_GAUGE_THEMES } from '../game/gaugesConfig';
 import { getRatingTierInfo, MAX_CAR_RATING } from '../game/rating';
 import { formatKeyCode } from '../game/settings';
@@ -28,6 +29,7 @@ import {
   TransmissionMode,
 } from '../game/types';
 import { BossAvatar } from './BossAvatar';
+import { ControllerGlyph } from './ControllerGlyph';
 import { MobileControls } from './MobileControls';
 
 interface GaugesHUDProps {
@@ -38,6 +40,7 @@ interface GaugesHUDProps {
   transmissionMode: TransmissionMode;
   isMobileDevice: boolean;
   settings: GameSettings;
+  gamepadStatus?: GamepadStatus;
   touchInputRef: React.MutableRefObject<TouchControlState>;
   onToggleMute: () => void;
   onTogglePause: () => void;
@@ -72,6 +75,7 @@ export const GaugesHUD: React.FC<GaugesHUDProps> = ({
   transmissionMode,
   isMobileDevice,
   settings,
+  gamepadStatus,
   touchInputRef,
   onToggleMute,
   onTogglePause,
@@ -88,6 +92,9 @@ export const GaugesHUD: React.FC<GaugesHUDProps> = ({
   const showTouchControls = isMobileDevice || settings.forceTouchControlsOnHybrid;
   const theme = CAR_GAUGE_THEMES[telemetry.carId] ?? CAR_GAUGE_THEMES.bmw_e39;
   const keys = settings.keyBindings;
+  const usePad = Boolean(gamepadStatus?.connected) && !showTouchControls;
+  const padBrand = gamepadStatus?.brand === 'playstation' ? 'playstation' : 'xbox';
+  const gp = getGamepadGlyphs(padBrand);
 
   // Dynamic RPM scale tailored to car/engine swap redline
   const tachMaxThousands = Math.max(
@@ -604,26 +611,26 @@ export const GaugesHUD: React.FC<GaugesHUDProps> = ({
             <div className="w-1.5 flex-1 bg-white/10 rounded-xs overflow-hidden flex items-end">
               <div className="w-full bg-[#22c55e]" style={{ height: `${telemetry.throttleInput * 100}%` }} />
             </div>
-            <span className="text-[6.5px] font-mono-tech text-[#94a3b8] leading-none">G</span>
+            <span className="text-[6.5px] font-mono-tech text-[#94a3b8] leading-none">{usePad ? gp.throttle : 'G'}</span>
           </div>
           <div className="flex flex-col items-center gap-0.5 h-full" title="Hamulec">
             <div className="w-1.5 flex-1 bg-white/10 rounded-xs overflow-hidden flex items-end">
               <div className="w-full bg-[#ef4444]" style={{ height: `${telemetry.brakeInput * 100}%` }} />
             </div>
-            <span className="text-[6.5px] font-mono-tech text-[#94a3b8] leading-none">H</span>
+            <span className="text-[6.5px] font-mono-tech text-[#94a3b8] leading-none">{usePad ? gp.brake : 'H'}</span>
           </div>
           <div className="flex flex-col items-center gap-0.5 h-full" title="Ręczny">
             <div className="w-1.5 flex-1 bg-white/10 rounded-xs overflow-hidden flex items-end">
               <div className="w-full bg-[#f59e0b]" style={{ height: telemetry.handbrakeActive ? '100%' : '0%' }} />
             </div>
-            <span className="text-[6.5px] font-mono-tech text-[#94a3b8] leading-none">R</span>
+            <span className="text-[6.5px] font-mono-tech text-[#94a3b8] leading-none">{usePad ? gp.handbrake : 'R'}</span>
           </div>
           {transmissionMode === 'manual' && (
             <div className="flex flex-col items-center gap-0.5 h-full" title="Sprzęgło">
               <div className="w-1.5 flex-1 bg-white/10 rounded-xs overflow-hidden flex items-end">
                 <div className="w-full bg-[#a78bfa]" style={{ height: telemetry.clutchPressed ? '100%' : '0%' }} />
               </div>
-              <span className="text-[6.5px] font-mono-tech text-[#c4b5fd] leading-none">S</span>
+              <span className="text-[6.5px] font-mono-tech text-[#c4b5fd] leading-none">{usePad ? gp.clutch : 'S'}</span>
             </div>
           )}
         </div>
@@ -664,26 +671,55 @@ export const GaugesHUD: React.FC<GaugesHUDProps> = ({
         </div>
       </div>
 
-      {/* Minimal Keycap Strip */}
-      <div className="pt-1.5 border-t border-white/8 flex flex-wrap items-center gap-x-2 gap-y-1 text-[9px] text-[#94a3b8]">
-        <span className="inline-flex items-center gap-0.5">
-          <kbd className="zelbet-keycap">{formatKeyCode(keys.throttle)}</kbd>
-          <kbd className="zelbet-keycap">{formatKeyCode(keys.steerLeft)}</kbd>
-          <kbd className="zelbet-keycap">{formatKeyCode(keys.brake)}</kbd>
-          <kbd className="zelbet-keycap">{formatKeyCode(keys.steerRight)}</kbd>
-        </span>
-        <span className="inline-flex items-center gap-1">
-          <kbd className="zelbet-keycap">{formatKeyCode(keys.handbrake)}</kbd> Ręczny
-        </span>
-        {!telemetry.isElectric && transmissionMode === 'manual' && (
+      {/* Minimal Keycap / Gamepad Glyph Strip */}
+      <div className="pt-1.5 border-t border-white/8 flex flex-wrap items-center gap-x-2 gap-y-1 text-[9px] text-[#94a3b8]" data-testid="hud-control-strip">
+        {usePad ? (
           <>
-            <span className="inline-flex items-center gap-1 text-[#fbbf24]">
-              <kbd className="zelbet-keycap">{formatKeyCode(keys.shiftDown)}</kbd>
-              <kbd className="zelbet-keycap">{formatKeyCode(keys.shiftUp)}</kbd> Biegi
+            <span className="inline-flex items-center gap-0.5">
+              <ControllerGlyph label={gp.throttle} brand={padBrand} active={telemetry.throttleInput > 0.12} />
+              <ControllerGlyph label={gp.brake} brand={padBrand} active={telemetry.brakeInput > 0.12} />
+              <ControllerGlyph label={gp.steer} brand={padBrand} active={Math.abs(telemetry.steeringAngleDeg) > 3} />
             </span>
-            <span className={`inline-flex items-center gap-1 ${telemetry.clutchPressed ? 'text-[#f87171] font-bold' : 'text-[#c4b5fd]'}`}>
-              <kbd className="zelbet-keycap">{formatKeyCode(keys.clutch)}</kbd> Sprzęgło
+            <span className="inline-flex items-center gap-1">
+              <ControllerGlyph label={gp.handbrake} brand={padBrand} active={telemetry.handbrakeActive} /> Ręczny
             </span>
+            <span className="inline-flex items-center gap-1 text-[#7dd3fc]">
+              <ControllerGlyph label={gp.nitro} brand={padBrand} active={telemetry.nitroActive} /> N2O
+            </span>
+            {!telemetry.isElectric && transmissionMode === 'manual' && (
+              <>
+                <span className="inline-flex items-center gap-1 text-[#fbbf24]">
+                  <ControllerGlyph label={gp.shiftDown} brand={padBrand} />
+                  <ControllerGlyph label={gp.shiftUp} brand={padBrand} /> Biegi
+                </span>
+                <span className={`inline-flex items-center gap-1 ${telemetry.clutchPressed ? 'text-[#f87171] font-bold' : 'text-[#c4b5fd]'}`}>
+                  <ControllerGlyph label={gp.clutch} brand={padBrand} active={telemetry.clutchPressed} /> Sprzęgło
+                </span>
+              </>
+            )}
+          </>
+        ) : (
+          <>
+            <span className="inline-flex items-center gap-0.5">
+              <kbd className="zelbet-keycap">{formatKeyCode(keys.throttle)}</kbd>
+              <kbd className="zelbet-keycap">{formatKeyCode(keys.steerLeft)}</kbd>
+              <kbd className="zelbet-keycap">{formatKeyCode(keys.brake)}</kbd>
+              <kbd className="zelbet-keycap">{formatKeyCode(keys.steerRight)}</kbd>
+            </span>
+            <span className="inline-flex items-center gap-1">
+              <kbd className="zelbet-keycap">{formatKeyCode(keys.handbrake)}</kbd> Ręczny
+            </span>
+            {!telemetry.isElectric && transmissionMode === 'manual' && (
+              <>
+                <span className="inline-flex items-center gap-1 text-[#fbbf24]">
+                  <kbd className="zelbet-keycap">{formatKeyCode(keys.shiftDown)}</kbd>
+                  <kbd className="zelbet-keycap">{formatKeyCode(keys.shiftUp)}</kbd> Biegi
+                </span>
+                <span className={`inline-flex items-center gap-1 ${telemetry.clutchPressed ? 'text-[#f87171] font-bold' : 'text-[#c4b5fd]'}`}>
+                  <kbd className="zelbet-keycap">{formatKeyCode(keys.clutch)}</kbd> Sprzęgło
+                </span>
+              </>
+            )}
           </>
         )}
       </div>
@@ -844,12 +880,17 @@ export const GaugesHUD: React.FC<GaugesHUDProps> = ({
                 onRecover();
               }}
               aria-label="Wróć na tor"
-              title={`Wróć na tor (${formatKeyCode(keys.recover)}) · +5s kary w wyścigu`}
+              title={`Wróć na tor (${usePad ? gp.recover : formatKeyCode(keys.recover)}) · +5s kary w wyścigu`}
               className="flex items-center gap-1.5 px-2 md:px-2.5 py-1.5 rounded-lg bg-[#2a1d11] hover:bg-[#3d2914] border border-[#f59e0b]/45 text-[10.5px] md:text-[11px] font-display font-bold uppercase text-[#fbbf24] cursor-pointer transition-colors whitespace-nowrap"
             >
               <RotateCcw className="w-3.5 h-3.5 shrink-0" />
-              <span className="hidden md:inline">
-                Wróć na tor <span className="hidden xl:inline">[{formatKeyCode(keys.recover)}]</span>
+              <span className="hidden md:inline-flex items-center gap-1">
+                Wróć na tor{' '}
+                {usePad ? (
+                  <span className="hidden xl:inline-flex"><ControllerGlyph label={gp.recover} brand={padBrand} /></span>
+                ) : (
+                  <span className="hidden xl:inline">[{formatKeyCode(keys.recover)}]</span>
+                )}
               </span>
             </button>
           )}
@@ -866,8 +907,15 @@ export const GaugesHUD: React.FC<GaugesHUDProps> = ({
               className="flex items-center gap-1 px-2 sm:px-3 py-1.5 rounded-lg bg-[#f59e0b] hover:bg-[#fbbf24] text-[#0b0e14] font-display font-bold text-[10px] sm:text-xs uppercase tracking-wider cursor-pointer transition-colors whitespace-nowrap"
             >
               <Flag className="w-3.5 h-3.5 shrink-0" />
-              <span className={showTouchControls ? 'hidden sm:inline' : ''}>
-                Odbierz Kasę{!showTouchControls && <span className="hidden xl:inline"> [F]</span>}
+              <span className={showTouchControls ? 'hidden sm:inline' : 'inline-flex items-center gap-1'}>
+                Odbierz Kasę
+                {!showTouchControls && (
+                  usePad ? (
+                    <span className="hidden xl:inline-flex"><ControllerGlyph label={gp.finishDrift} brand={padBrand} /></span>
+                  ) : (
+                    <span className="hidden xl:inline"> [F]</span>
+                  )
+                )}
               </span>
             </button>
           )}
@@ -894,12 +942,19 @@ export const GaugesHUD: React.FC<GaugesHUDProps> = ({
               onCycleCamera();
             }}
             aria-label="Zmień kamerę"
-            title={`Zmień kamerę [${formatKeyCode(keys.camera)}]`}
+            title={`Zmień kamerę [${usePad ? gp.camera : formatKeyCode(keys.camera)}]`}
             className="flex items-center gap-1.5 px-2 py-1.5 rounded-lg bg-[#121721] hover:bg-[#1c2332] text-[11px] font-semibold text-[#e2e8f0] cursor-pointer transition-colors whitespace-nowrap"
           >
             <Camera className="w-3.5 h-3.5 text-[#f59e0b] shrink-0" />
-            <span className={showTouchControls ? 'hidden lg:inline' : 'hidden xl:inline'}>
-              {CAMERA_LABELS[telemetry.cameraMode]}{!showTouchControls && ` [${formatKeyCode(keys.camera)}]`}
+            <span className={showTouchControls ? 'hidden lg:inline' : 'hidden xl:inline-flex items-center gap-1'}>
+              {CAMERA_LABELS[telemetry.cameraMode]}
+              {!showTouchControls && (
+                usePad ? (
+                  <ControllerGlyph label={gp.camera} brand={padBrand} />
+                ) : (
+                  ` [${formatKeyCode(keys.camera)}]`
+                )
+              )}
             </span>
           </button>
 
@@ -912,13 +967,19 @@ export const GaugesHUD: React.FC<GaugesHUDProps> = ({
                 onToggleTransmission();
               }}
               aria-label="Przełącz skrzynię biegów"
-              title={`Skrzynia biegów [${formatKeyCode(keys.transmission)}]`}
+              title={`Skrzynia biegów [${usePad ? gp.transmission : formatKeyCode(keys.transmission)}]`}
               className="flex items-center gap-1.5 px-2 py-1.5 rounded-lg bg-[#121721] hover:bg-[#1c2332] text-[11px] font-semibold text-[#e2e8f0] cursor-pointer transition-colors whitespace-nowrap"
             >
               <Wrench className="w-3.5 h-3.5 text-[#38bdf8] shrink-0" />
-              <span className={showTouchControls ? 'hidden sm:inline' : 'hidden lg:inline'}>
+              <span className={showTouchControls ? 'hidden sm:inline' : 'hidden lg:inline-flex items-center gap-1'}>
                 {transmissionMode === 'manual' ? 'Manual' : 'Automat'}
-                {!showTouchControls && <span className="hidden xl:inline"> [{formatKeyCode(keys.transmission)}]</span>}
+                {!showTouchControls && (
+                  usePad ? (
+                    <span className="hidden xl:inline-flex"><ControllerGlyph label={gp.transmission} brand={padBrand} /></span>
+                  ) : (
+                    <span className="hidden xl:inline"> [{formatKeyCode(keys.transmission)}]</span>
+                  )
+                )}
               </span>
             </button>
           )}
@@ -993,9 +1054,14 @@ export const GaugesHUD: React.FC<GaugesHUDProps> = ({
                     e.currentTarget.blur();
                     onSkipIntro?.();
                   }}
-                  className="px-3 py-1.5 rounded-lg bg-[#f59e0b] hover:bg-[#fbbf24] text-[#0b0e14] font-display font-bold text-xs uppercase tracking-wider cursor-pointer zelbet-cta"
+                  className="px-3 py-1.5 rounded-lg bg-[#f59e0b] hover:bg-[#fbbf24] text-[#0b0e14] font-display font-bold text-xs uppercase tracking-wider cursor-pointer zelbet-cta inline-flex items-center gap-1.5"
                 >
-                  Pomiń [Spacja]
+                  <span>Pomiń</span>
+                  {usePad ? (
+                    <ControllerGlyph label={gp.confirm} brand={padBrand} />
+                  ) : (
+                    <span>[{formatKeyCode(keys.handbrake)}]</span>
+                  )}
                 </button>
               </div>
             </div>
@@ -1285,7 +1351,9 @@ export const GaugesHUD: React.FC<GaugesHUDProps> = ({
             )}
           </div>
           <p className="text-[10.5px] text-[#cbd5e1] leading-snug">
-            {telemetry.drillState.goalText}
+            {usePad
+              ? telemetry.drillState.goalText.replace(/Spacja/g, `${gp.handbrake} (${padBrand === 'playstation' ? 'PS' : 'Xbox'})`)
+              : telemetry.drillState.goalText}
           </p>
           <div className="h-1.5 bg-[#1c2330] rounded-full overflow-hidden">
             <div

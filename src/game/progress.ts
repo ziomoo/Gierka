@@ -6,7 +6,8 @@ import {
   TRACK_CATALOG,
   TRACK_UNLOCK_LEVELS,
 } from './catalog';
-import { normalizeSettings } from './settings';
+import { detectMobileTouchDevice, readBrowserMobileEnv } from './mobileDetect';
+import { getGraphicsPresetPatch, normalizeSettings } from './settings';
 import {
   BuildPresetType,
   CarId,
@@ -287,13 +288,20 @@ export function normalizeProgress(parsed?: Partial<PlayerProgress> | null): Play
 
 export function loadProgress(): PlayerProgress {
   const base = createInitialProgress();
+  const isMobile = detectMobileTouchDevice(readBrowserMobileEnv());
+  const mobileBase: PlayerProgress = isMobile
+    ? {
+        ...base,
+        settings: normalizeSettings({ ...base.settings, ...getGraphicsPresetPatch('low') }),
+      }
+    : base;
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (!raw) return base;
+    if (!raw) return mobileBase;
     const parsed = JSON.parse(raw) as Partial<PlayerProgress>;
     return normalizeProgress(parsed);
   } catch {
-    return base;
+    return mobileBase;
   }
 }
 

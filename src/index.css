@@ -21,6 +21,16 @@
     outline: 2px solid #f59e0b;
     outline-offset: 2px;
   }
+
+  body.gp-nav-active [data-gp-focus="true"] {
+    outline: 2.5px solid #fbbf24 !important;
+    outline-offset: 2px !important;
+    box-shadow:
+      0 0 0 4px rgba(56, 189, 248, 0.28),
+      0 0 18px rgba(251, 191, 36, 0.5) !important;
+    position: relative;
+    z-index: 20;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

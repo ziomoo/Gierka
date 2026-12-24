@@ -10,8 +10,11 @@ import {
   X,
 } from 'lucide-react';
 
+import { GamepadStatus, getGamepadGlyphs } from '../game/gamepad';
+
 interface TutorialModalProps {
   nickname: string;
+  gamepadStatus?: GamepadStatus;
   onClose: () => void;
 }
 
@@ -23,14 +26,24 @@ interface TutorialStep {
   bullets: string[];
 }
 
-function buildSteps(nickname: string): TutorialStep[] {
+function buildSteps(nickname: string, gamepadStatus?: GamepadStatus): TutorialStep[] {
   const driver = nickname.trim() || 'Młody Kierowco';
+  const usePad = Boolean(gamepadStatus?.connected);
+  const g = getGamepadGlyphs(gamepadStatus?.brand === 'playstation' ? 'playstation' : 'xbox');
+  const transKey = usePad ? g.transmission : 'T';
+  const camKey = usePad ? g.camera : 'V';
+  const shiftUpKey = usePad ? g.shiftUp : 'Shift / E';
+  const shiftDownKey = usePad ? g.shiftDown : 'Ctrl / Q';
+  const clutchKey = usePad ? g.clutch : 'C / Z';
+  const handbrakeKey = usePad ? g.handbrake : 'Spacja';
+  const throttleKey = usePad ? g.throttle : 'Gaz';
+  const steerKey = usePad ? g.steer : 'Skręt';
   return [
     {
       title: 'Witaj w Eternite Racing!',
       mood: 'Powitanie na placu manewrowym',
       quip: `„No ${driver}, wsiadaj! Zobaczmy, jak trzymasz apex!”`,
-      speech: `Cześć ${driver}! Nazywam się Marek Woch i jestem Twoim instruktorem w Eternite Racing. Masz tu 23 maszyny — od Malucha 126p, Fabii HTP i Passata B5 po Suprę MK4, Veyrona i Betoniarkę W16 2500 KM. W Garażu wymienisz nawet cały silnik (swap) i zamontujesz części dopasowane do jego klasy!`,
+      speech: `Cześć ${driver}! Nazywam się Marek Woch i jestem Twoim instruktorem w Eternite Racing. Masz tu 46 maszyn — od Malucha 126p, Fabii HTP i Passata B5 po Audi R8, Suprę MK4, Veyrona i Betoniarkę W16 2500 KM. W Garażu wymienisz nawet cały silnik (swap) i zamontujesz części dopasowane do jego klasy!`,
       bullets: [
         'Kampania: zdobywasz PLN i XP, kupujesz fury, swapujesz silniki i wspinasz się po 8 poziomach trudności na 8 torach.',
         'Sandbox (Jazda Dowolna): wszystkie fury, silniki i tory od razu za darmo + Gierkowóz edytowalny aż do 10 000 KM!',
@@ -41,9 +54,9 @@ function buildSteps(nickname: string): TutorialStep[] {
       title: 'Skrzynia Biegów, Sprzęgło i Kamery',
       mood: 'Lekcja mechaniki jazdy',
       quip: '„Bieg sam się nie wrzuci, a z dobrego strzału ze sprzęgła idzie najładniejszy bok!”',
-      speech: `Posłuchaj uważnie, ${driver}: prawdziwy kierowca panuje nad obrotami. Klawiszem [T] przełączasz skrzynię między Automatem a Manualem ze sprzęgłem, a [V] zmieniasz jedną z 4 kamer — w tym kokpit z pierwszoosobową kierownicą!`,
+      speech: `Posłuchaj uważnie, ${driver}: prawdziwy kierowca panuje nad obrotami. Przyciskiem [${transKey}] przełączasz skrzynię między Automatem a Manualem ze sprzęgłem, a [${camKey}] zmieniasz jedną z 4 kamer — w tym kokpit z pierwszoosobową kierownicą!`,
       bullets: [
-        'Manual ze sprzęgłem: [Shift / E] wyższy bieg, [Ctrl / Q] niższy bieg, [C / Z] sprzęgło (kopnięcie ze sprzęgła zerwie trakcję!).',
+        `Manual ze sprzęgłem: [${shiftUpKey}] wyższy bieg, [${shiftDownKey}] niższy bieg, [${clutchKey}] sprzęgło (kopnięcie ze sprzęgła zerwie trakcję!).`,
         'Zegary na żywo pokazują obroty (RPM), LED-y zmiany biegu, ciśnienie turbo, bieg (R, N, 1–6) i prędkość KM/H.',
         'Wyższe biegi dają realistyczną prędkość maksymalną, a na podjazdach i zjazdach czuć realny ciężar auta.',
       ],
@@ -54,7 +67,7 @@ function buildSteps(nickname: string): TutorialStep[] {
       quip: '„Nie prostuj kół! Płynna przekładka i ogień z wydechu robią robotę!”',
       speech: `Na 3 arenach driftowych kręcisz punkty solo i zamieniasz je w warsztatową gotówkę. Utrzymuj ciągły kąt albo przełóż auto z lewego w prawy bok poniżej 0.55 sekundy — wtedy wpada premia za Przekładkę!`,
       bullets: [
-        'Inicjacja poślizgu: kopnięcie ze sprzęgła [C + Gaz + Skręt] albo hamulec ręczny [Spacja].',
+        `Inicjacja poślizgu: kopnięcie ze sprzęgła [${clutchKey} + ${throttleKey} + ${steerKey}] albo hamulec ręczny [${handbrakeKey}].`,
         'Przekładka: płynna zmiana kierunku poślizgu nabija coraz wyższy mnożnik combo bez utraty punktów.',
         'Chwilowe mnożniki: jazda blisko betonowych przeszkód (+1.3x BLISKO) lub tuż przy samej krawędzi (+1.8x KRAWĘDŹ).',
       ],
@@ -73,8 +86,8 @@ function buildSteps(nickname: string): TutorialStep[] {
   ];
 }
 
-export const TutorialModal: React.FC<TutorialModalProps> = ({ nickname, onClose }) => {
-  const steps = buildSteps(nickname);
+export const TutorialModal: React.FC<TutorialModalProps> = ({ nickname, gamepadStatus, onClose }) => {
+  const steps = buildSteps(nickname, gamepadStatus);
   const [stepIdx, setStepIdx] = useState(0);
   const [typedLen, setTypedLen] = useState(0);
   const [voiceEnabled, setVoiceEnabled] = useState(false);

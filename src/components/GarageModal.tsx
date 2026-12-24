@@ -41,6 +41,7 @@ import { DECAL_COLOR_SWATCHES, DECAL_STYLES, RIM_COLOR_SWATCHES } from '../game/
 import { computeCarStats } from '../game/physics';
 import { getDiscountedPrice } from '../game/progress';
 import { computeCarRating, getRatingTierInfo, MAX_CAR_RATING } from '../game/rating';
+import { GamepadStatus, getGamepadGlyphs } from '../game/gamepad';
 import {
   BuildPresetType,
   CarClass,
@@ -56,10 +57,12 @@ import {
   TireCompoundId,
   UpgradeKey,
 } from '../game/types';
+import { ControllerGlyph } from './ControllerGlyph';
 
 interface GarageModalProps {
   mode: GameMode;
   progress: PlayerProgress;
+  gamepadStatus?: GamepadStatus;
   initialPreset: BuildPresetType;
   onSelectCar: (carId: CarId) => void;
   onPreviewCarChange?: (carId: CarId) => void;
@@ -109,6 +112,7 @@ type GarageRightTab = 'livery' | 'swaps' | 'engine' | 'tires' | 'parts';
 export const GarageModal: React.FC<GarageModalProps> = ({
   mode,
   progress,
+  gamepadStatus,
   initialPreset,
   onSelectCar,
   onPreviewCarChange,
@@ -399,8 +403,27 @@ export const GarageModal: React.FC<GarageModalProps> = ({
             className="pointer-events-auto anim-enter-up zelbet-panel-soft rounded-xl px-2.5 py-1.5 flex items-center gap-2 text-[10.5px] text-[#cbd5e1]"
           >
             <span className="hidden xl:inline-flex items-center gap-1.5 text-[#94a3b8] pr-2.5 border-r border-white/10 whitespace-nowrap shrink-0">
-              <Move className="w-3.5 h-3.5 text-[#38bdf8] shrink-0" />
-              Obrót myszą · Auto 10s
+              {gamepadStatus?.connected ? (
+                (() => {
+                  const padBrand = gamepadStatus.brand === 'playstation' ? 'playstation' : 'xbox';
+                  const g = getGamepadGlyphs(padBrand);
+                  return (
+                    <>
+                      <ControllerGlyph label={g.lookCamera} brand={padBrand} /> Obrót
+                      <ControllerGlyph label={g.brake} brand={padBrand} />
+                      <ControllerGlyph label={g.throttle} brand={padBrand} /> Zoom
+                      <ControllerGlyph label={g.tabPrev} brand={padBrand} />
+                      <ControllerGlyph label={g.tabNext} brand={padBrand} /> Zakładki
+                      <ControllerGlyph label={g.back} brand={padBrand} /> Wróć
+                    </>
+                  );
+                })()
+              ) : (
+                <>
+                  <Move className="w-3.5 h-3.5 text-[#38bdf8] shrink-0" />
+                  Obrót myszą · Auto 10s
+                </>
+              )}
             </span>
             <button
               type="button"
@@ -632,6 +655,8 @@ export const GarageModal: React.FC<GarageModalProps> = ({
                     key={id}
                     type="button"
                     data-testid={`garage-tab-${id}`}
+                    data-gp-tab="true"
+                    data-gp-tab-active={rightTab === id ? 'true' : 'false'}
                     onClick={() => setRightTab(id)}
                     className={`flex items-center justify-center gap-0.5 py-1.5 px-0.5 rounded-md font-display font-bold text-[9px] sm:text-[9.5px] uppercase tracking-tight whitespace-nowrap cursor-pointer zelbet-btn-spring ${
                       rightTab === id ? 'bg-[#1f293b] text-[#fbbf24] border border-[#f59e0b]/45' : 'text-[#94a3b8] hover:text-white'

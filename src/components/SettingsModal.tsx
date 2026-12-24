@@ -15,7 +15,13 @@ import {
   Volume2,
   X,
 } from 'lucide-react';
-import { GamepadBrand, getGamepadGlyphs } from '../game/gamepad';
+import {
+  GamepadBrand,
+  getGamepadBrandLabel,
+  getGamepadGlyphs,
+  triggerGamepadRumble,
+} from '../game/gamepad';
+import { ControllerGlyph } from './ControllerGlyph';
 import { normalizeProgress } from '../game/progress';
 import { exportEncryptedSaveCode, importEncryptedSaveCode } from '../game/saveTransfer';
 import {
@@ -610,41 +616,111 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           </section>
 
           {/* 3b. Gamepad Support (Xbox & PlayStation) */}
-          <section className="bg-[#141821] border border-white/10 rounded-xl p-4 space-y-3">
+          <section className="bg-[#141821] border border-white/10 rounded-xl p-4 space-y-3" data-testid="settings-gamepad-section">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2 text-xs font-display font-bold uppercase tracking-wider text-[#38bdf8]">
                 <Gamepad2 className="w-4 h-4" /> Kontroler (Xbox / PlayStation)
               </div>
-              <span
-                className={`text-[11px] font-mono-tech font-bold ${
-                  gamepadStatus?.connected ? 'text-[#4ade80]' : 'text-[#94a3b8]'
-                }`}
-              >
-                {gamepadStatus?.connected
-                  ? `Wykryto: ${gamepadStatus.brand === 'playstation' ? 'PlayStation' : gamepadStatus.brand === 'xbox' ? 'Xbox' : 'Pad USB/BT'}`
-                  : 'Podłącz pad i naciśnij przycisk'}
-              </span>
+              <div className="flex items-center gap-2">
+                {gamepadStatus?.connected && (
+                  <button
+                    type="button"
+                    data-testid="gamepad-test-rumble-btn"
+                    onClick={() => triggerGamepadRumble(0.55, 0.45, 220)}
+                    className="px-2.5 py-1 rounded-lg bg-[#182636] hover:bg-[#22344a] border border-[#38bdf8]/45 text-[10.5px] font-semibold text-[#7dd3fc] cursor-pointer transition-colors"
+                  >
+                    Test wibracji
+                  </button>
+                )}
+                <span
+                  className={`text-[11px] font-mono-tech font-bold ${
+                    gamepadStatus?.connected ? 'text-[#4ade80]' : 'text-[#94a3b8]'
+                  }`}
+                >
+                  {gamepadStatus?.connected
+                    ? `Wykryto: ${getGamepadBrandLabel(gamepadStatus.brand)}`
+                    : 'Podłącz pad i naciśnij przycisk'}
+                </span>
+              </div>
             </div>
 
+            <div className="text-[10px] font-bold uppercase tracking-[0.14em] text-[#94a3b8]">Jazda</div>
             <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2 text-xs">
               {[
-                { label: 'Gaz (analog.)', btn: `${gpGlyphs.throttle} / RT·R2` },
-                { label: 'Hamulec / Wsteczny', btn: `${gpGlyphs.brake} / LT·L2` },
-                { label: 'Skręt', btn: 'Lewy drążek / ←→' },
-                { label: 'Ręczny', btn: gpGlyphs.handbrake },
-                { label: 'Nitro', btn: gpGlyphs.nitro },
-                { label: 'Sprzęgło', btn: gpGlyphs.clutch },
-                { label: 'Bieg wyżej / niżej', btn: `${gpGlyphs.shiftUp} / ${gpGlyphs.shiftDown}` },
-                { label: 'Kamera / Skrzynia', btn: `${gpGlyphs.camera} / ↑` },
-                { label: 'Wróć na tor (+5s)', btn: `${gpGlyphs.recover} / ↓` },
-                { label: 'Pauza / Start', btn: gpGlyphs.pause },
+                { label: 'Gaz (analog.)', glyph: gpGlyphs.throttle },
+                { label: 'Hamulec / Wsteczny', glyph: gpGlyphs.brake },
+                { label: 'Skręt', glyph: gpGlyphs.steer },
+                { label: 'Ręczny', glyph: gpGlyphs.handbrake },
+                { label: 'Nitro', glyph: gpGlyphs.nitro },
+                { label: 'Sprzęgło', glyph: gpGlyphs.clutch },
+                { label: 'Bieg wyżej / niżej', glyphs: [gpGlyphs.shiftUp, gpGlyphs.shiftDown] },
+                { label: 'Kamera', glyph: gpGlyphs.camera },
+                { label: 'Skrzynia (Auto/Man)', glyph: gpGlyphs.transmission },
+                { label: 'Wróć na tor (+5s)', glyph: gpGlyphs.recover },
+                { label: 'Odbierz kasę (Drift)', glyph: gpGlyphs.finishDrift },
+                { label: 'Pauza / Start', glyph: gpGlyphs.pause },
               ].map((item) => (
                 <div
                   key={item.label}
                   className="bg-[#191e28] border border-white/8 rounded-lg px-2.5 py-1.5 flex items-center justify-between gap-2"
                 >
                   <span className="text-[#cbd5e1] truncate">{item.label}</span>
-                  <span className="font-mono-tech font-bold text-[#fbbf24] shrink-0">{item.btn}</span>
+                  <span className="inline-flex items-center gap-1 shrink-0">
+                    {'glyphs' in item && item.glyphs ? (
+                      item.glyphs.map((g) => (
+                        <ControllerGlyph
+                          key={g}
+                          label={g}
+                          brand={gamepadStatus?.brand === 'playstation' ? 'playstation' : 'xbox'}
+                          size="sm"
+                        />
+                      ))
+                    ) : (
+                      <ControllerGlyph
+                        label={item.glyph}
+                        brand={gamepadStatus?.brand === 'playstation' ? 'playstation' : 'xbox'}
+                        size="sm"
+                      />
+                    )}
+                  </span>
+                </div>
+              ))}
+            </div>
+
+            <div className="text-[10px] font-bold uppercase tracking-[0.14em] text-[#94a3b8] pt-1">
+              Nawigacja po Menu i Garażu
+            </div>
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2 text-xs">
+              {[
+                { label: 'Ruch / Wybór', glyphs: [gpGlyphs.dpad, gpGlyphs.steer] },
+                { label: 'Zatwierdź', glyph: gpGlyphs.confirm },
+                { label: 'Wróć / Zamknij', glyph: gpGlyphs.back },
+                { label: 'Zakładki', glyphs: [gpGlyphs.tabPrev, gpGlyphs.tabNext] },
+                { label: 'Obrót auta (Garaż)', glyph: gpGlyphs.lookCamera },
+              ].map((item) => (
+                <div
+                  key={item.label}
+                  className="bg-[#191e28] border border-white/8 rounded-lg px-2.5 py-1.5 flex items-center justify-between gap-2"
+                >
+                  <span className="text-[#cbd5e1] truncate">{item.label}</span>
+                  <span className="inline-flex items-center gap-1 shrink-0">
+                    {'glyphs' in item && item.glyphs ? (
+                      item.glyphs.map((g) => (
+                        <ControllerGlyph
+                          key={g}
+                          label={g}
+                          brand={gamepadStatus?.brand === 'playstation' ? 'playstation' : 'xbox'}
+                          size="sm"
+                        />
+                      ))
+                    ) : (
+                      <ControllerGlyph
+                        label={item.glyph}
+                        brand={gamepadStatus?.brand === 'playstation' ? 'playstation' : 'xbox'}
+                        size="sm"
+                      />
+                    )}
+                  </span>
                 </div>
               ))}
             </div>

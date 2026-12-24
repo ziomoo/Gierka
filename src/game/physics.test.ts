@@ -18,7 +18,13 @@ import {
   XP_PERKS,
 } from './catalog';
 import { generateRoomCode, normalizeRoomSlug, normalizeSupabaseUrl } from './multiplayer';
-import { applyStickDeadzone, detectGamepadBrand, getGamepadGlyphs } from './gamepad';
+import {
+  applyStickDeadzone,
+  computeGamepadMenuDirection,
+  detectGamepadBrand,
+  getGamepadGlyphs,
+  pickSpatialCandidate,
+} from './gamepad';
 import { getLapRewardMultiplier, getTrackUnlockLevel, isTrackUnlockedForMode, RACE_LAP_OPTIONS } from './progress';
 import {
   computeAdjustedRaceStandings,
@@ -38,7 +44,8 @@ import {
   stepVehiclePhysics,
 } from './physics';
 import { CAR_GAUGE_THEMES } from './gaugesConfig';
-import { detectMobileTouchDevice } from './mobileDetect';
+import { detectMobileTouchDevice, getMobilePerformanceProfile } from './mobileDetect';
+import { GARAGE_CAR_SLOTS, selectGarageBackgroundCars } from './garageScene';
 import { evaluateCompletedObjectives, extractTrackCornerMarkers } from './objectives';
 import {
   computeCarRating,
@@ -1837,20 +1844,50 @@ test('Checkpoint fast-skip auto-fills intermediate sector and slow launch avoids
 
 test('Gamepad helpers detect Xbox and PlayStation controllers, return glyphs, and apply deadzone curve', () => {
   assert.equal(detectGamepadBrand('Xbox 360 Controller (XInput STANDARD GAMEPAD)'), 'xbox');
+  assert.equal(detectGamepadBrand('Xbox Series X Controller (Vendor: 045e Product: 0b12)'), 'xbox');
   assert.equal(detectGamepadBrand('DualSense Wireless Controller (STANDARD GAMEPAD Vendor: 054c)'), 'playstation');
   assert.equal(detectGamepadBrand('Sony Interactive Entertainment Wireless Controller'), 'playstation');
+  assert.equal(detectGamepadBrand('DUALSHOCK 4 Wireless Controller (PS4)'), 'playstation');
   assert.equal(detectGamepadBrand('Generic USB Gamepad'), 'generic');
 
   assert.equal(getGamepadGlyphs('xbox').throttle, 'RT');
   assert.equal(getGamepadGlyphs('xbox').handbrake, 'A');
+  assert.equal(getGamepadGlyphs('xbox').back, 'B');
+  assert.equal(getGamepadGlyphs('xbox').tabNext, 'RB');
+  assert.equal(getGamepadGlyphs('xbox').lookCamera, 'RS');
+  assert.equal(getGamepadGlyphs('xbox').finishDrift, 'R3');
   assert.equal(getGamepadGlyphs('playstation').throttle, 'R2');
   assert.equal(getGamepadGlyphs('playstation').handbrake, '✕');
+  assert.equal(getGamepadGlyphs('playstation').back, '○');
+  assert.equal(getGamepadGlyphs('playstation').tabPrev, 'L1');
+  assert.equal(getGamepadGlyphs('playstation').tabNext, 'R1');
 
   assert.equal(applyStickDeadzone(0.05), 0);
   assert.equal(applyStickDeadzone(-0.12), 0);
   assert.equal(applyStickDeadzone(1.0), 1);
   assert.equal(applyStickDeadzone(-1.0), -1);
   assert.equal(applyStickDeadzone(0.55) > 0.3 && applyStickDeadzone(0.55) < 0.6, true);
+
+  // Menu direction from D-Pad & Left Stick
+  const neutralBtns = Array.from({ length: 16 }, () => ({ pressed: false, value: 0 }));
+  assert.equal(computeGamepadMenuDirection([0, 0], neutralBtns), null);
+  assert.equal(computeGamepadMenuDirection([0.85, 0.1], neutralBtns), 'right');
+  assert.equal(computeGamepadMenuDirection([-0.8, 0.1], neutralBtns), 'left');
+  assert.equal(computeGamepadMenuDirection([0, -0.9], neutralBtns), 'up');
+  assert.equal(computeGamepadMenuDirection([0, 0.9], neutralBtns), 'down');
+  const dpadUp = neutralBtns.map((b, i) => (i === 12 ? { pressed: true, value: 1 } : b));
+  assert.equal(computeGamepadMenuDirection([0, 0], dpadUp), 'up');
+
+  // Spatial candidate selection favors row/column-aligned neighbor
+  const cur = { left: 100, right: 200, top: 100, bottom: 140 };
+  const cands = [
+    { left: 260, right: 360, top: 200, bottom: 240 }, // diagonal right-down
+    { left: 280, right: 380, top: 100, bottom: 140 }, // aligned right
+    { left: 100, right: 200, top: 180, bottom: 220 }, // aligned down
+  ];
+  assert.equal(pickSpatialCandidate(cur, cands, 'right'), 1);
+  assert.equal(pickSpatialCandidate(cur, cands, 'down'), 2);
+  assert.equal(pickSpatialCandidate(cur, cands, 'left'), -1);
 });
 
 test('Tire compounds (6 options) + separate grip upgrade scale up to +67% grip over base 1.33x multiplier', () => {
@@ -2118,9 +2155,9 @@ test('Graphics effect toggles default on, normalize safely, and map to quality p
   assert.equal(high.bloomEnabled, true);
   assert.equal(high.volumetricLightEnabled, true);
 
-  assert.equal(DEFAULT_GAME_SETTINGS.bloomStrength, 0.14);
-  assert.ok(DEFAULT_GAME_SETTINGS.bloomStrength < 0.38 * 0.5, 'Default bloom must be reduced by more than half vs old 0.38');
-  assert.equal(normalizedMissing.bloomStrength, 0.14);
+  assert.equal(DEFAULT_GAME_SETTINGS.bloomStrength, 0.04);
+  assert.ok(DEFAULT_GAME_SETTINGS.bloomStrength <= 0.04, 'Default menu/garage bloom must match subtle in-game 0.04 (8%) level');
+  assert.equal(normalizedMissing.bloomStrength, 0.04);
   assert.equal(normalizeSettings({ bloomStrength: -0.5 }).bloomStrength, 0);
   assert.equal(normalizeSettings({ bloomStrength: 2.0 }).bloomStrength, 0.5);
   assert.equal(normalizeSettings({ bloomStrength: 0.08 }).bloomStrength, 0.08);
@@ -2513,4 +2550,55 @@ test('RWD full throttle sustains a deeper drift angle on countersteer instead of
   assert.ok(endSlipFullGas >= 28 && endSlipFullGas <= 68, `RWD full throttle should sustain 28°-68° drift, got ${endSlipFullGas.toFixed(1)}°`);
   assert.ok(endSlipFullGas > endSlipHalfGas + 15, `Full gas (${endSlipFullGas.toFixed(1)}°) should stay significantly more sideways than half gas (${endSlipHalfGas.toFixed(1)}°)`);
   assert.ok(endSlipOffGas < 15, `Off gas should recover grip and straighten (<15°), got ${endSlipOffGas.toFixed(1)}°`);
+});
+
+test('Mobile performance profile aggressively disables heavy GPU features compared to desktop', () => {
+  const mobile = getMobilePerformanceProfile(true);
+  const desktop = getMobilePerformanceProfile(false);
+
+  assert.equal(mobile.isMobile, true);
+  assert.equal(mobile.pixelRatioCap, 1.0);
+  assert.equal(mobile.usePostProcessing, false);
+  assert.equal(mobile.shadowsEnabled, false);
+  assert.equal(mobile.volumetricEnabled, false);
+  assert.equal(mobile.antialias, false);
+  assert.equal(mobile.ambientParticlesEnabled, false);
+  assert.equal(mobile.garageMoteCount, 0);
+  assert.equal(mobile.garageExtraLights, false);
+  assert.equal(mobile.preferLod1ForRivals, true);
+  assert.ok(mobile.lod1SwitchDistM < desktop.lod1SwitchDistM);
+  assert.ok(mobile.smokePoolActive < desktop.smokePoolActive);
+  assert.ok(mobile.maxGarageBgCars <= 2);
+  assert.ok(mobile.cameraFar < desktop.cameraFar);
+
+  assert.equal(desktop.isMobile, false);
+  assert.equal(desktop.usePostProcessing, true);
+  assert.equal(desktop.shadowsEnabled, true);
+  assert.equal(desktop.maxGarageBgCars, 4);
+});
+
+test('Garage background car selector respects owned cars in campaign, fills showcase in sandbox, and uses lift + pit slots', () => {
+  // Campaign with only 1 owned car shows empty bays (never fakes unowned cars)
+  assert.deepEqual(selectGarageBackgroundCars(['fiat_126p'], 'fiat_126p', false, 4), []);
+
+  // Campaign with multiple owned cars strictly excludes hero car and orders newest purchases first
+  const campPick = selectGarageBackgroundCars(['fiat_126p', 'polonez', 'bmw_e39', 'golf_5_gti'], 'bmw_e39', false, 4);
+  assert.deepEqual(campPick, ['golf_5_gti', 'polonez', 'fiat_126p']);
+
+  // Campaign capped for mobile (2 slots: lift + pit)
+  const campMobile = selectGarageBackgroundCars(['fiat_126p', 'polonez', 'bmw_e39'], 'fiat_126p', false, 2);
+  assert.deepEqual(campMobile, ['bmw_e39', 'polonez']);
+
+  // Sandbox fills remaining slots with iconic cars without duplicating hero
+  const sandboxPick = selectGarageBackgroundCars(['fiat_126p'], 'bmw_e39', true, 4);
+  assert.equal(sandboxPick.length, 4);
+  assert.ok(!sandboxPick.includes('bmw_e39'));
+  assert.equal(sandboxPick[0], 'fiat_126p');
+  assert.equal(new Set(sandboxPick).size, 4);
+
+  // Lift slot sits elevated on runways; service pit slot sits grounded on floor
+  const liftSlot = GARAGE_CAR_SLOTS.find((s) => s.id === 'lift');
+  const pitSlot = GARAGE_CAR_SLOTS.find((s) => s.id === 'pit');
+  assert.ok(liftSlot && liftSlot.y > 1.2, 'Lift car must be elevated above the floor on lift runways');
+  assert.ok(pitSlot && pitSlot.y === 0, 'Service pit car must sit grounded at y = 0 straddling the channel');
 });

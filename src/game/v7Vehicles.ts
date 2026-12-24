@@ -110,6 +110,8 @@ export interface V7BuildOptions {
   isSoftwareGl?: boolean;
   isGhost?: boolean;
   forceLod0?: boolean;
+  preferLod1?: boolean;
+  disableShadows?: boolean;
 }
 
 interface ParsedTemplate {
@@ -487,6 +489,8 @@ export function createV7VehicleRig(carId: CarId, options: V7BuildOptions): V7Veh
     isSoftwareGl = false,
     isGhost = false,
     forceLod0 = false,
+    preferLod1 = false,
+    disableShadows = isSoftwareGl,
   } = options;
 
   const carDef = CAR_CATALOG[carId];
@@ -668,12 +672,34 @@ export function createV7VehicleRig(carId: CarId, options: V7BuildOptions): V7Veh
       }
       const entry1 = lod1.get(manifestName);
 
-      // Load LOD0 first (always shown for player & garage)
+      // Fast lightweight path for background garage cars & mobile AI/remote rivals: load LOD1 only!
+      if (preferLod1 && entry1) {
+        try {
+          const url1 = normalizeManifestUrl(entry1.file);
+          const tpl1 = await loadGlbTemplate(url1, entry1, true);
+          if (disposed) return;
+          lod1Slot = prepareWrappedModel(tpl1, carId, rideHeightDrop, disableShadows, isGhost);
+          applySlotPaint(lod1Slot);
+          applySlotBraking(lod1Slot);
+          bodyGroup.add(lod1Slot.wrapper);
+          attachFlamesOnce(lod1Slot.boxMinX, lod1Slot.boxWidth);
+          if (lastSteerRad !== 0) lod1Slot.controller.update(0.016, 0, lastSteerRad);
+          desiredLod = 1;
+          rig.loadState = 'ready';
+          syncVisibility();
+          publishDiagnostics();
+          return;
+        } catch (err) {
+          console.warn(`[v7-vehicles] LOD1-only load warning for ${carId}, falling back to LOD0:`, err);
+        }
+      }
+
+      // Load LOD0 first (always shown for player & hero garage car)
       const url0 = normalizeManifestUrl(entry0.file);
       const tpl0 = await loadGlbTemplate(url0, entry0, false);
       if (disposed) return;
 
-      lod0Slot = prepareWrappedModel(tpl0, carId, rideHeightDrop, isSoftwareGl, isGhost);
+      lod0Slot = prepareWrappedModel(tpl0, carId, rideHeightDrop, disableShadows, isGhost);
       applySlotPaint(lod0Slot);
       applySlotBraking(lod0Slot);
       bodyGroup.add(lod0Slot.wrapper);
@@ -689,7 +715,7 @@ export function createV7VehicleRig(carId: CarId, options: V7BuildOptions): V7Veh
           const url1 = normalizeManifestUrl(entry1.file);
           const tpl1 = await loadGlbTemplate(url1, entry1, true);
           if (disposed) return;
-          lod1Slot = prepareWrappedModel(tpl1, carId, rideHeightDrop, isSoftwareGl, isGhost);
+          lod1Slot = prepareWrappedModel(tpl1, carId, rideHeightDrop, disableShadows, isGhost);
           applySlotPaint(lod1Slot);
           applySlotBraking(lod1Slot);
           bodyGroup.add(lod1Slot.wrapper);

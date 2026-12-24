@@ -54,6 +54,82 @@ export function readBrowserMobileEnv(): MobileEnvironmentProbe {
   };
 }
 
+export interface MobilePerformanceProfile {
+  isMobile: boolean;
+  pixelRatioCap: number;
+  usePostProcessing: boolean;
+  shadowsEnabled: boolean;
+  volumetricEnabled: boolean;
+  antialias: boolean;
+  lod1SwitchDistM: number;
+  lod1RecoverDistM: number;
+  smokePoolActive: number;
+  smokeBurstScale: number;
+  skidEmitIntervalSec: number;
+  ambientParticlesEnabled: boolean;
+  maxGarageBgCars: number;
+  garageMoteCount: number;
+  garageExtraLights: boolean;
+  preferLod1ForRivals: boolean;
+  cameraFar: number;
+  fogScale: number;
+  environmentIntensity: number;
+  waterAnimEnabled: boolean;
+}
+
+/**
+ * Pure performance profile builder that aggressively trims GPU/CPU cost on genuine
+ * mobile touch devices while keeping full visual fidelity on desktop PCs.
+ */
+export function getMobilePerformanceProfile(isMobile: boolean): MobilePerformanceProfile {
+  if (isMobile) {
+    return {
+      isMobile: true,
+      pixelRatioCap: 1.0,
+      usePostProcessing: false,
+      shadowsEnabled: false,
+      volumetricEnabled: false,
+      antialias: false,
+      lod1SwitchDistM: 18,
+      lod1RecoverDistM: 13,
+      smokePoolActive: 48,
+      smokeBurstScale: 0.5,
+      skidEmitIntervalSec: 0.13,
+      ambientParticlesEnabled: false,
+      maxGarageBgCars: 2,
+      garageMoteCount: 0,
+      garageExtraLights: false,
+      preferLod1ForRivals: true,
+      cameraFar: 380,
+      fogScale: 0.72,
+      environmentIntensity: 0.85,
+      waterAnimEnabled: false,
+    };
+  }
+  return {
+    isMobile: false,
+    pixelRatioCap: 2.0,
+    usePostProcessing: true,
+    shadowsEnabled: true,
+    volumetricEnabled: true,
+    antialias: true,
+    lod1SwitchDistM: 46,
+    lod1RecoverDistM: 38,
+    smokePoolActive: 220,
+    smokeBurstScale: 1.0,
+    skidEmitIntervalSec: 0.045,
+    ambientParticlesEnabled: true,
+    maxGarageBgCars: 4,
+    garageMoteCount: 56,
+    garageExtraLights: true,
+    preferLod1ForRivals: false,
+    cameraFar: 3800,
+    fogScale: 1.0,
+    environmentIntensity: 1.05,
+    waterAnimEnabled: true,
+  };
+}
+
 export function useIsMobileDevice(): boolean {
   const [isMobile, setIsMobile] = useState<boolean>(() => detectMobileTouchDevice(readBrowserMobileEnv()));
 

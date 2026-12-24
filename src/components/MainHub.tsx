@@ -48,8 +48,10 @@ import {
   getRatingTierInfo,
   MAX_CAR_RATING,
 } from '../game/rating';
+import { GamepadStatus, getGamepadGlyphs } from '../game/gamepad';
 import { DriftDrillId, EventType, GameMode, PlayerProgress, TrackId } from '../game/types';
 import { BossAvatar } from './BossAvatar';
+import { ControllerGlyph } from './ControllerGlyph';
 
 export type HubTab = EventType | 'boss';
 
@@ -171,6 +173,7 @@ interface MainHubProps {
   difficulty: number;
   selectedLaps: number;
   progress: PlayerProgress;
+  gamepadStatus?: GamepadStatus;
   onChangeMode: (m: GameMode) => void;
   onChangeHubTab: (t: HubTab) => void;
   onSelectTrack: (t: TrackId) => void;
@@ -196,6 +199,7 @@ export const MainHub: React.FC<MainHubProps> = ({
   difficulty,
   selectedLaps,
   progress,
+  gamepadStatus,
   onChangeMode,
   onChangeHubTab,
   onSelectTrack,
@@ -213,6 +217,9 @@ export const MainHub: React.FC<MainHubProps> = ({
   onEditNickname,
 }) => {
   const [tracksCollapsed, setTracksCollapsed] = useState(false);
+  const usePad = Boolean(gamepadStatus?.connected);
+  const padBrand = gamepadStatus?.brand === 'playstation' ? 'playstation' : 'xbox';
+  const gp = getGamepadGlyphs(padBrand);
   const isDriftAcademy = mode === 'drift_tutorial';
   const isTraining = mode === 'training';
   const isBossTab = !isDriftAcademy && !isTraining && hubTab === 'boss';
@@ -517,6 +524,8 @@ export const MainHub: React.FC<MainHubProps> = ({
               <div className={`grid ${isTraining ? 'grid-cols-2' : 'grid-cols-3'} gap-1 bg-[#12161f] p-1 rounded-xl border border-white/8 mb-2.5 shrink-0`}>
                 <button
                   type="button"
+                  data-gp-tab="true"
+                  data-gp-tab-active={hubTab === 'race' ? 'true' : 'false'}
                   onClick={() => {
                     onChangeHubTab('race');
                     if (TRACK_CATALOG[selectedTrack].eventType !== 'race') {
@@ -532,6 +541,8 @@ export const MainHub: React.FC<MainHubProps> = ({
                 </button>
                 <button
                   type="button"
+                  data-gp-tab="true"
+                  data-gp-tab-active={hubTab === 'drift' ? 'true' : 'false'}
                   onClick={() => {
                     onChangeHubTab('drift');
                     onSelectTrack(DRIFT_TRACK_IDS[0]);
@@ -547,6 +558,8 @@ export const MainHub: React.FC<MainHubProps> = ({
                   <button
                     type="button"
                     data-testid="tab-boss-gierek"
+                    data-gp-tab="true"
+                    data-gp-tab-active={isBossTab ? 'true' : 'false'}
                     onClick={() => {
                       onChangeHubTab('boss');
                       if (!BOSS_ARENA_TRACKS.includes(selectedTrack)) {
@@ -1091,6 +1104,27 @@ export const MainHub: React.FC<MainHubProps> = ({
                     : `Startuj Wyścig · ${selectedLaps} okr.`}
             </span>
           </button>
+        )}
+        {usePad && (
+          <div
+            data-testid="hub-gamepad-legend"
+            className="mt-1.5 inline-flex flex-wrap items-center justify-center gap-x-3 gap-y-1 px-3 py-1 rounded-lg bg-[#0b0e14]/88 border border-white/10 text-[10px] text-[#cbd5e1]"
+          >
+            <span className="inline-flex items-center gap-1">
+              <ControllerGlyph label={gp.dpad} brand={padBrand} />
+              <ControllerGlyph label={gp.steer} brand={padBrand} /> Nawiguj
+            </span>
+            <span className="inline-flex items-center gap-1">
+              <ControllerGlyph label={gp.confirm} brand={padBrand} /> Wybierz
+            </span>
+            <span className="inline-flex items-center gap-1">
+              <ControllerGlyph label={gp.tabPrev} brand={padBrand} />
+              <ControllerGlyph label={gp.tabNext} brand={padBrand} /> Zakładki
+            </span>
+            <span className="inline-flex items-center gap-1">
+              <ControllerGlyph label={gp.pause} brand={padBrand} /> Start
+            </span>
+          </div>
         )}
       </div>
     </div>

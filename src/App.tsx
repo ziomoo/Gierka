@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { GraduationCap, Play, RotateCcw, Settings, Trophy, Wrench } from 'lucide-react';
 import { BossAvatar } from './components/BossAvatar';
+import { ControllerGlyph } from './components/ControllerGlyph';
 import { GameCanvas, GarageCameraCommand } from './components/GameCanvas';
 import { GarageModal } from './components/GarageModal';
 import { GaugesHUD } from './components/GaugesHUD';
@@ -11,7 +12,8 @@ import { SettingsModal } from './components/SettingsModal';
 import { TutorialModal } from './components/TutorialModal';
 import { XpPerksModal } from './components/XpPerksModal';
 import { CAR_CATALOG, getXpPerkUpgradeCost, MAX_DIFFICULTY, TRACK_CATALOG } from './game/catalog';
-import { GamepadBrand } from './game/gamepad';
+import { GamepadBrand, getGamepadBrandLabel, getGamepadGlyphs } from './game/gamepad';
+import { useGamepadNavigation } from './game/useGamepadNavigation';
 import { useIsMobileDevice } from './game/mobileDetect';
 import { MultiplayerClient, MpConnectionStatus } from './game/multiplayer';
 import { evaluateCompletedObjectives } from './game/objectives';
@@ -865,26 +867,63 @@ export default function App() {
     setScreen((prev) => (prev === 'playing' ? 'paused' : prev === 'paused' ? 'playing' : prev));
   }, []);
 
-  const handleGamepadConfirm = useCallback(() => {
-    if (showSettings || showGarage || showXpPerks || showLeaderboards || showTutorial || showMultiplayer) return;
+  const anyModalOpen =
+    showSettings || showGarage || showXpPerks || showLeaderboards || showTutorial || showMultiplayer;
+
+  const handleGamepadBack = useCallback(() => {
+    if (showSettings) setShowSettings(false);
+    else if (showTutorial) setShowTutorial(false);
+    else if (showXpPerks) setShowXpPerks(false);
+    else if (showLeaderboards) setShowLeaderboards(false);
+    else if (showMultiplayer) setShowMultiplayer(false);
+    else if (showGarage) {
+      setShowGarage(false);
+      setGaragePreviewCarId(null);
+    } else if (screen === 'paused') {
+      setScreen('playing');
+    } else if (screen === 'gameover') {
+      setScreen('hub');
+    }
+  }, [showSettings, showTutorial, showXpPerks, showLeaderboards, showMultiplayer, showGarage, screen]);
+
+  const handleGamepadStart = useCallback(() => {
+    if (anyModalOpen) return;
     if (screen === 'title') {
-      handleLaunchRun();
+      handleEnterHub();
+    } else if (screen === 'hub') {
+      if (hubTab === 'boss' && mode !== 'training' && mode !== 'drift_tutorial') {
+        handleLaunchBossDuel();
+      } else {
+        handleLaunchRun();
+      }
+    } else if (screen === 'paused') {
+      setScreen('playing');
+    } else if (screen === 'gameover') {
+      if (runResult?.isBossDuel) handleLaunchBossDuel();
+      else handleLaunchRun();
+    }
+  }, [anyModalOpen, screen, hubTab, mode, runResult, handleEnterHub, handleLaunchBossDuel, handleLaunchRun]);
+
+  useGamepadNavigation({
+    menuNavActive: screen !== 'playing' || anyModalOpen,
+    onBack: handleGamepadBack,
+    onStart: handleGamepadStart,
+    onStatusChange: setGamepadStatus,
+  });
+
+  const handleGamepadConfirm = useCallback(() => {
+    if (anyModalOpen) return;
+    if (screen === 'title') {
+      handleEnterHub();
     } else if (screen === 'playing' && (telemetry.introCutsceneSec ?? 0) > 0) {
       setSkipIntroNonce((n) => n + 1);
     } else if (screen === 'paused') {
       setScreen('playing');
     }
-  }, [
-    showSettings,
-    showGarage,
-    showXpPerks,
-    showLeaderboards,
-    showTutorial,
-    showMultiplayer,
-    screen,
-    telemetry.introCutsceneSec,
-    handleLaunchRun,
-  ]);
+  }, [anyModalOpen, screen, telemetry.introCutsceneSec, handleEnterHub]);
+
+  const padBrand = gamepadStatus.brand === 'playstation' ? 'playstation' : 'xbox';
+  const gpGlyphs = getGamepadGlyphs(padBrand);
 
   const handleUpdateSettings = (patch: Partial<GameSettings>) => {
     setProgress((p) => ({
@@ -916,6 +955,7 @@ export default function App() {
         garageCameraCmdRef={garageCameraCmdRef}
         carId={progress.selectedCar}
         progress={progress}
+        isMobileDevice={isMobileDevice}
         cameraMode={progress.cameraMode}
         transmissionMode={progress.transmissionMode}
         runNonce={runNonce}
@@ -961,8 +1001,9 @@ export default function App() {
             <div className="flex items-center justify-between gap-2 text-[10px] font-semibold uppercase tracking-[0.18em] text-[#94a3b8] mb-3.5 whitespace-nowrap">
               <span className="text-[#fbbf24]">ŻELBET EDITION</span>
               {gamepadStatus.connected && (
-                <span className="text-[#4ade80] font-mono-tech">
-                  PAD: {gamepadStatus.brand === 'playstation' ? 'PLAYSTATION' : gamepadStatus.brand === 'xbox' ? 'XBOX' : 'GOTOWY'}
+                <span data-testid="title-gamepad-badge" className="text-[#4ade80] font-mono-tech inline-flex items-center gap-1">
+                  <span className="w-1.5 h-1.5 rounded-full bg-[#4ade80]" />
+                  PAD: {getGamepadBrandLabel(gamepadStatus.brand).toUpperCase()}
                 </span>
               )}
             </div>
@@ -1064,14 +1105,45 @@ export default function App() {
           </div>
 
           {!isMobileDevice && (
-            <div className="mx-auto bg-[#0b0e14]/88 px-4 py-1.5 rounded-lg text-center text-[11px] tracking-wide text-[#94a3b8] border border-white/10">
-              <span className="text-[#e2e8f0] font-semibold">
-                {formatKeyCode(keys.throttle)}/{formatKeyCode(keys.steerLeft)}/{formatKeyCode(keys.brake)}/{formatKeyCode(keys.steerRight)}
-              </span>{' '}
-              Gaz & Skręt · <span className="text-[#e2e8f0] font-semibold">{formatKeyCode(keys.handbrake)}</span> Ręczny ·{' '}
-              <span className="text-[#e2e8f0] font-semibold">{formatKeyCode(keys.recover)}</span> Wróć na tor (+5s) ·{' '}
-              <span className="text-[#e2e8f0] font-semibold">{formatKeyCode(keys.camera)}</span> Kamery ·{' '}
-              <span className="text-[#e2e8f0] font-semibold">{formatKeyCode(keys.transmission)}</span> Skrzynia
+            <div
+              data-testid="title-controls-bar"
+              className="mx-auto bg-[#0b0e14]/88 px-4 py-1.5 rounded-lg text-center text-[11px] tracking-wide text-[#94a3b8] border border-white/10 inline-flex flex-wrap items-center justify-center gap-x-3 gap-y-1"
+            >
+              {gamepadStatus.connected ? (
+                <>
+                  <span className="inline-flex items-center gap-1 text-[#e2e8f0]">
+                    <ControllerGlyph label={gpGlyphs.throttle} brand={padBrand} />
+                    <ControllerGlyph label={gpGlyphs.brake} brand={padBrand} />
+                    <ControllerGlyph label={gpGlyphs.steer} brand={padBrand} /> Gaz & Skręt
+                  </span>
+                  <span className="inline-flex items-center gap-1">
+                    <ControllerGlyph label={gpGlyphs.handbrake} brand={padBrand} /> Ręczny
+                  </span>
+                  <span className="inline-flex items-center gap-1">
+                    <ControllerGlyph label={gpGlyphs.nitro} brand={padBrand} /> Nitro
+                  </span>
+                  <span className="inline-flex items-center gap-1">
+                    <ControllerGlyph label={gpGlyphs.camera} brand={padBrand} /> Kamery
+                  </span>
+                  <span className="inline-flex items-center gap-1">
+                    <ControllerGlyph label={gpGlyphs.recover} brand={padBrand} /> Wróć (+5s)
+                  </span>
+                  <span className="inline-flex items-center gap-1 text-[#fbbf24]">
+                    <ControllerGlyph label={gpGlyphs.dpad} brand={padBrand} /> Nawiguj ·{' '}
+                    <ControllerGlyph label={gpGlyphs.confirm} brand={padBrand} /> OK
+                  </span>
+                </>
+              ) : (
+                <>
+                  <span className="text-[#e2e8f0] font-semibold">
+                    {formatKeyCode(keys.throttle)}/{formatKeyCode(keys.steerLeft)}/{formatKeyCode(keys.brake)}/{formatKeyCode(keys.steerRight)}
+                  </span>{' '}
+                  Gaz & Skręt · <span className="text-[#e2e8f0] font-semibold">{formatKeyCode(keys.handbrake)}</span> Ręczny ·{' '}
+                  <span className="text-[#e2e8f0] font-semibold">{formatKeyCode(keys.recover)}</span> Wróć na tor (+5s) ·{' '}
+                  <span className="text-[#e2e8f0] font-semibold">{formatKeyCode(keys.camera)}</span> Kamery ·{' '}
+                  <span className="text-[#e2e8f0] font-semibold">{formatKeyCode(keys.transmission)}</span> Skrzynia
+                </>
+              )}
             </div>
           )}
         </div>
@@ -1087,6 +1159,7 @@ export default function App() {
           difficulty={difficulty}
           selectedLaps={selectedLaps}
           progress={progress}
+          gamepadStatus={gamepadStatus}
           onChangeMode={handleChangeMode}
           onChangeHubTab={setHubTab}
           onSelectTrack={(tId) => {
@@ -1124,6 +1197,7 @@ export default function App() {
           transmissionMode={progress.transmissionMode}
           isMobileDevice={isMobileDevice}
           settings={progress.settings}
+          gamepadStatus={gamepadStatus}
           touchInputRef={touchInputRef}
           onToggleMute={() => setProgress((p) => ({ ...p, muted: !p.muted }))}
           onTogglePause={() => setScreen('paused')}
@@ -1167,7 +1241,9 @@ export default function App() {
 
             <div className="grid grid-cols-2 gap-3 text-center">
               <div className="bg-[#1e232d] p-3 rounded-lg">
-                <div className="text-[10px] uppercase text-[#94a3b8]">Skrzynia [{formatKeyCode(keys.transmission)}]</div>
+                <div className="text-[10px] uppercase text-[#94a3b8]">
+                  Skrzynia [{gamepadStatus.connected ? gpGlyphs.transmission : formatKeyCode(keys.transmission)}]
+                </div>
                 <div className="font-display font-bold text-sm text-white mt-0.5">
                   {progress.transmissionMode === 'manual' ? 'Manual + Sprzęgło' : 'Automatyczna'}
                 </div>
@@ -1230,6 +1306,19 @@ export default function App() {
               >
                 Wróć do Garażu / Mapy
               </button>
+              {gamepadStatus.connected && (
+                <div className="pt-2 border-t border-white/10 flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-[10px] text-[#94a3b8]">
+                  <span className="inline-flex items-center gap-1">
+                    <ControllerGlyph label={gpGlyphs.dpad} brand={padBrand} /> Wybór
+                  </span>
+                  <span className="inline-flex items-center gap-1">
+                    <ControllerGlyph label={gpGlyphs.confirm} brand={padBrand} /> Zatwierdź
+                  </span>
+                  <span className="inline-flex items-center gap-1">
+                    <ControllerGlyph label={gpGlyphs.back} brand={padBrand} /> Wznów
+                  </span>
+                </div>
+              )}
             </div>
             </div>
           </div>
@@ -1419,6 +1508,19 @@ export default function App() {
                   Garaż / Wybór Toru
                 </button>
               </div>
+              {gamepadStatus.connected && (
+                <div className="pt-2 border-t border-white/10 flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-[10px] text-[#94a3b8]">
+                  <span className="inline-flex items-center gap-1">
+                    <ControllerGlyph label={gpGlyphs.confirm} brand={padBrand} /> Zatwierdź
+                  </span>
+                  <span className="inline-flex items-center gap-1">
+                    <ControllerGlyph label={gpGlyphs.back} brand={padBrand} /> Garaż
+                  </span>
+                  <span className="inline-flex items-center gap-1">
+                    <ControllerGlyph label={gpGlyphs.pause} brand={padBrand} /> Restart
+                  </span>
+                </div>
+              )}
             </div>
           </div>
         </div>
@@ -1429,6 +1531,7 @@ export default function App() {
         <GarageModal
           mode={mode}
           progress={progress}
+          gamepadStatus={gamepadStatus}
           initialPreset={activeAutoPreset}
           onSelectCar={handleSelectCar}
           onPreviewCarChange={setGaragePreviewCarId}
@@ -1467,7 +1570,13 @@ export default function App() {
         />
       )}
 
-      {showTutorial && <TutorialModal nickname={progress.nickname} onClose={handleCloseTutorial} />}
+      {showTutorial && (
+        <TutorialModal
+          nickname={progress.nickname}
+          gamepadStatus={gamepadStatus}
+          onClose={handleCloseTutorial}
+        />
+      )}
 
       {showSettings && (
         <SettingsModal
