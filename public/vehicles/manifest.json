@@ -1,0 +1,1494 @@
+[
+  {
+    "name": "Fiat 126p Maluch",
+    "file": "models/01-fiat-126p-maluch.glb",
+    "dimensionsMetres": {
+      "length": 3.05,
+      "width": 1.38,
+      "height": 1.34
+    },
+    "wheels": [
+      {
+        "name": "FR",
+        "radius": 0.23338790931989925,
+        "steers": true
+      },
+      {
+        "name": "FL",
+        "radius": 0.23338790931989925,
+        "steers": true
+      },
+      {
+        "name": "RR",
+        "radius": 0.23338790931989925,
+        "steers": false
+      },
+      {
+        "name": "RL",
+        "radius": 0.23338790931989925,
+        "steers": false
+      }
+    ],
+    "bytes": 2847640
+  },
+  {
+    "name": "Toyota Yaris",
+    "file": "models/02-toyota-yaris.glb",
+    "dimensionsMetres": {
+      "length": 3.75,
+      "width": 1.69,
+      "height": 1.52
+    },
+    "wheels": [
+      {
+        "name": "FR",
+        "radius": 0.318,
+        "steers": true
+      },
+      {
+        "name": "FL",
+        "radius": 0.318,
+        "steers": true
+      },
+      {
+        "name": "RR",
+        "radius": 0.318,
+        "steers": false
+      },
+      {
+        "name": "RL",
+        "radius": 0.318,
+        "steers": false
+      }
+    ],
+    "bytes": 3131436
+  },
+  {
+    "name": "Peugeot 206",
+    "file": "models/03-peugeot-206.glb",
+    "dimensionsMetres": {
+      "length": 3.83,
+      "width": 1.65,
+      "height": 1.43
+    },
+    "wheels": [
+      {
+        "name": "FR",
+        "radius": 0.3074,
+        "steers": true
+      },
+      {
+        "name": "FL",
+        "radius": 0.3074,
+        "steers": true
+      },
+      {
+        "name": "RR",
+        "radius": 0.3074,
+        "steers": false
+      },
+      {
+        "name": "RL",
+        "radius": 0.3074,
+        "steers": false
+      }
+    ],
+    "bytes": 2846032
+  },
+  {
+    "name": "Škoda Fabia 1.2 HTP",
+    "file": "models/04-skoda-fabia-1-2-htp.glb",
+    "dimensionsMetres": {
+      "length": 3.99,
+      "width": 1.65,
+      "height": 1.45
+    },
+    "wheels": [
+      {
+        "name": "FR",
+        "radius": 0.29942410714285717,
+        "steers": true
+      },
+      {
+        "name": "FL",
+        "radius": 0.29942410714285717,
+        "steers": true
+      },
+      {
+        "name": "RR",
+        "radius": 0.29942410714285717,
+        "steers": false
+      },
+      {
+        "name": "RL",
+        "radius": 0.29942410714285717,
+        "steers": false
+      }
+    ],
+    "bytes": 2998080
+  },
+  {
+    "name": "Audi A3 8P 1.6",
+    "file": "models/05-audi-a3-8p-1-6.glb",
+    "dimensionsMetres": {
+      "length": 4.2,
+      "width": 1.77,
+      "height": 1.42
+    },
+    "wheels": [
+      {
+        "name": "FR",
+        "radius": 0.3286,
+        "steers": true
+      },
+      {
+        "name": "FL",
+        "radius": 0.3286,
+        "steers": true
+      },
+      {
+        "name": "RR",
+        "radius": 0.3286,
+        "steers": false
+      },
+      {
+        "name": "RL",
+        "radius": 0.3286,
+        "steers": false
+      }
+    ],
+    "bytes": 3139616
+  },
+  {
+    "name": "FSO Polonez Caro",
+    "file": "models/06-fso-polonez-caro.glb",
+    "dimensionsMetres": {
+      "length": 4.32,
+      "width": 1.65,
+      "height": 1.42
+    },
+    "wheels": [
+      {
+        "name": "FR",
+        "radius": 0.26104712041884814,
+        "steers": true
+      },
+      {
+        "name": "FL",
+        "radius": 0.26104712041884814,
+        "steers": true
+      },
+      {
+        "name": "RR",
+        "radius": 0.26104712041884814,
+        "steers": false
+      },
+      {
+        "name": "RL",
+        "radius": 0.26104712041884814,
+        "steers": false
+      }
+    ],
+    "bytes": 3002032
+  },
+  {
+    "name": "Ursus C-330",
+    "file": "models/07-ursus-c-330.glb",
+    "dimensionsMetres": {
+      "length": 3.18,
+      "width": 1.62,
+      "height": 2.24
+    },
+    "wheels": [
+      {
+        "name": "FR",
+        "radius": 0.3432,
+        "steers": true
+      },
+      {
+        "name": "FL",
+        "radius": 0.3432,
+        "steers": true
+      },
+      {
+        "name": "RR",
+        "radius": 0.66,
+        "steers": false
+      },
+      {
+        "name": "RL",
+        "radius": 0.66,
+        "steers": false
+      }
+    ],
+    "bytes": 2726988
+  },
+  {
+    "name": "Suzuki Swift Sport",
+    "file": "models/08-suzuki-swift-sport.glb",
+    "dimensionsMetres": {
+      "length": 3.89,
+      "width": 1.73,
+      "height": 1.5
+    },
+    "wheels": [
+      {
+        "name": "FR",
+        "radius": 0.3286,
+        "steers": true
+      },
+      {
+        "name": "FL",
+        "radius": 0.3286,
+        "steers": true
+      },
+      {
+        "name": "RR",
+        "radius": 0.3286,
+        "steers": false
+      },
+      {
+        "name": "RL",
+        "radius": 0.3286,
+        "steers": false
+      }
+    ],
+    "bytes": 3137316
+  },
+  {
+    "name": "Ursus C-360",
+    "file": "models/09-ursus-c-360.glb",
+    "dimensionsMetres": {
+      "length": 3.75,
+      "width": 1.88,
+      "height": 2.55
+    },
+    "wheels": [
+      {
+        "name": "FR",
+        "radius": 0.4056,
+        "steers": true
+      },
+      {
+        "name": "FL",
+        "radius": 0.4056,
+        "steers": true
+      },
+      {
+        "name": "RR",
+        "radius": 0.78,
+        "steers": false
+      },
+      {
+        "name": "RL",
+        "radius": 0.78,
+        "steers": false
+      }
+    ],
+    "bytes": 2774204
+  },
+  {
+    "name": "Opel Astra H Hatchback",
+    "file": "models/10-opel-astra-h-hatchback.glb",
+    "dimensionsMetres": {
+      "length": 4.25,
+      "width": 1.75,
+      "height": 1.46
+    },
+    "wheels": [
+      {
+        "name": "FR",
+        "radius": 0.32622005323868675,
+        "steers": true
+      },
+      {
+        "name": "FL",
+        "radius": 0.32622005323868675,
+        "steers": true
+      },
+      {
+        "name": "RR",
+        "radius": 0.32622005323868675,
+        "steers": false
+      },
+      {
+        "name": "RL",
+        "radius": 0.32622005323868675,
+        "steers": false
+      }
+    ],
+    "bytes": 3165564
+  },
+  {
+    "name": "Dacia Duster 4x4",
+    "file": "models/11-dacia-duster-4x4.glb",
+    "dimensionsMetres": {
+      "length": 4.34,
+      "width": 1.82,
+      "height": 1.69
+    },
+    "wheels": [
+      {
+        "name": "FR",
+        "radius": 0.35010873863187036,
+        "steers": true
+      },
+      {
+        "name": "FL",
+        "radius": 0.35010873863187036,
+        "steers": true
+      },
+      {
+        "name": "RR",
+        "radius": 0.35010873863187036,
+        "steers": false
+      },
+      {
+        "name": "RL",
+        "radius": 0.35010873863187036,
+        "steers": false
+      }
+    ],
+    "bytes": 3081232
+  },
+  {
+    "name": "Seat Ibiza Cupra",
+    "file": "models/12-seat-ibiza-cupra.glb",
+    "dimensionsMetres": {
+      "length": 4.05,
+      "width": 1.78,
+      "height": 1.44
+    },
+    "wheels": [
+      {
+        "name": "FR",
+        "radius": 0.3286,
+        "steers": true
+      },
+      {
+        "name": "FL",
+        "radius": 0.3286,
+        "steers": true
+      },
+      {
+        "name": "RR",
+        "radius": 0.3286,
+        "steers": false
+      },
+      {
+        "name": "RL",
+        "radius": 0.3286,
+        "steers": false
+      }
+    ],
+    "bytes": 3028740
+  },
+  {
+    "name": "Volkswagen Passat B5",
+    "file": "models/13-volkswagen-passat-b5.glb",
+    "dimensionsMetres": {
+      "length": 4.7,
+      "width": 1.74,
+      "height": 1.46
+    },
+    "wheels": [
+      {
+        "name": "FR",
+        "radius": 0.3342415871421397,
+        "steers": true
+      },
+      {
+        "name": "FL",
+        "radius": 0.3342415871421397,
+        "steers": true
+      },
+      {
+        "name": "RR",
+        "radius": 0.3342415871421397,
+        "steers": false
+      },
+      {
+        "name": "RL",
+        "radius": 0.3342415871421397,
+        "steers": false
+      }
+    ],
+    "bytes": 3181516
+  },
+  {
+    "name": "Toyota GT86",
+    "file": "models/14-toyota-gt86.glb",
+    "dimensionsMetres": {
+      "length": 4.24,
+      "width": 1.78,
+      "height": 1.28
+    },
+    "wheels": [
+      {
+        "name": "FR",
+        "radius": 0.3224460431654676,
+        "steers": true
+      },
+      {
+        "name": "FL",
+        "radius": 0.3224460431654676,
+        "steers": true
+      },
+      {
+        "name": "RR",
+        "radius": 0.3224460431654676,
+        "steers": false
+      },
+      {
+        "name": "RL",
+        "radius": 0.3224460431654676,
+        "steers": false
+      }
+    ],
+    "bytes": 3535020
+  },
+  {
+    "name": "Toyota RAV4 Hybrid AWD",
+    "file": "models/15-toyota-rav4-hybrid-awd.glb",
+    "dimensionsMetres": {
+      "length": 4.6,
+      "width": 1.85,
+      "height": 1.69
+    },
+    "wheels": [
+      {
+        "name": "FR",
+        "radius": 0.3766163334751169,
+        "steers": true
+      },
+      {
+        "name": "FL",
+        "radius": 0.3766163334751169,
+        "steers": true
+      },
+      {
+        "name": "RR",
+        "radius": 0.3766163334751169,
+        "steers": false
+      },
+      {
+        "name": "RL",
+        "radius": 0.3766163334751169,
+        "steers": false
+      }
+    ],
+    "bytes": 3493520
+  },
+  {
+    "name": "VW Golf 5 GTI",
+    "file": "models/16-vw-golf-5-gti.glb",
+    "dimensionsMetres": {
+      "length": 4.2,
+      "width": 1.76,
+      "height": 1.48
+    },
+    "wheels": [
+      {
+        "name": "FR",
+        "radius": 0.3392,
+        "steers": true
+      },
+      {
+        "name": "FL",
+        "radius": 0.3392,
+        "steers": true
+      },
+      {
+        "name": "RR",
+        "radius": 0.3392,
+        "steers": false
+      },
+      {
+        "name": "RL",
+        "radius": 0.3392,
+        "steers": false
+      }
+    ],
+    "bytes": 3068560
+  },
+  {
+    "name": "Audi TT 2.0 TFSI quattro",
+    "file": "models/17-audi-tt-2-0-tfsi-quattro.glb",
+    "dimensionsMetres": {
+      "length": 4.18,
+      "width": 1.83,
+      "height": 1.36
+    },
+    "wheels": [
+      {
+        "name": "FR",
+        "radius": 0.3392,
+        "steers": true
+      },
+      {
+        "name": "FL",
+        "radius": 0.3392,
+        "steers": true
+      },
+      {
+        "name": "RR",
+        "radius": 0.3392,
+        "steers": false
+      },
+      {
+        "name": "RL",
+        "radius": 0.3392,
+        "steers": false
+      }
+    ],
+    "bytes": 3214340
+  },
+  {
+    "name": "Hyundai i30 N Performance",
+    "file": "models/18-hyundai-i30-n-performance.glb",
+    "dimensionsMetres": {
+      "length": 4.34,
+      "width": 1.8,
+      "height": 1.45
+    },
+    "wheels": [
+      {
+        "name": "FR",
+        "radius": 0.34980000000000006,
+        "steers": true
+      },
+      {
+        "name": "FL",
+        "radius": 0.34980000000000006,
+        "steers": true
+      },
+      {
+        "name": "RR",
+        "radius": 0.34980000000000006,
+        "steers": false
+      },
+      {
+        "name": "RL",
+        "radius": 0.34980000000000006,
+        "steers": false
+      }
+    ],
+    "bytes": 3467520
+  },
+  {
+    "name": "BMW E39 V8",
+    "file": "models/19-bmw-e39-v8.glb",
+    "dimensionsMetres": {
+      "length": 4.78,
+      "width": 1.8,
+      "height": 1.44
+    },
+    "wheels": [
+      {
+        "name": "FR",
+        "radius": 0.34980000000000006,
+        "steers": true
+      },
+      {
+        "name": "FL",
+        "radius": 0.34980000000000006,
+        "steers": true
+      },
+      {
+        "name": "RR",
+        "radius": 0.34980000000000006,
+        "steers": false
+      },
+      {
+        "name": "RL",
+        "radius": 0.34980000000000006,
+        "steers": false
+      }
+    ],
+    "bytes": 3296564
+  },
+  {
+    "name": "Toyota Supra MK4 2JZ-GTE",
+    "file": "models/20-toyota-supra-mk4-2jz-gte.glb",
+    "dimensionsMetres": {
+      "length": 4.52,
+      "width": 1.81,
+      "height": 1.28
+    },
+    "wheels": [
+      {
+        "name": "FR",
+        "radius": 0.3194667370644139,
+        "steers": true
+      },
+      {
+        "name": "FL",
+        "radius": 0.3194667370644139,
+        "steers": true
+      },
+      {
+        "name": "RR",
+        "radius": 0.3194667370644139,
+        "steers": false
+      },
+      {
+        "name": "RL",
+        "radius": 0.3194667370644139,
+        "steers": false
+      }
+    ],
+    "bytes": 3175520
+  },
+  {
+    "name": "Audi A8 D3 V8",
+    "file": "models/21-audi-a8-d3-v8.glb",
+    "dimensionsMetres": {
+      "length": 5.12,
+      "width": 1.9,
+      "height": 1.46
+    },
+    "wheels": [
+      {
+        "name": "FR",
+        "radius": 0.3389563106796117,
+        "steers": true
+      },
+      {
+        "name": "FL",
+        "radius": 0.3389563106796117,
+        "steers": true
+      },
+      {
+        "name": "RR",
+        "radius": 0.3389563106796117,
+        "steers": false
+      },
+      {
+        "name": "RL",
+        "radius": 0.3389563106796117,
+        "steers": false
+      }
+    ],
+    "bytes": 3299948
+  },
+  {
+    "name": "Audi RS3 2.5 TFSI",
+    "file": "models/22-audi-rs3-2-5-tfsi.glb",
+    "dimensionsMetres": {
+      "length": 4.47,
+      "width": 1.8,
+      "height": 1.4
+    },
+    "wheels": [
+      {
+        "name": "FR",
+        "radius": 0.3439056420233462,
+        "steers": true
+      },
+      {
+        "name": "FL",
+        "radius": 0.3439056420233462,
+        "steers": true
+      },
+      {
+        "name": "RR",
+        "radius": 0.3439056420233462,
+        "steers": false
+      },
+      {
+        "name": "RL",
+        "radius": 0.3439056420233462,
+        "steers": false
+      }
+    ],
+    "bytes": 3756476
+  },
+  {
+    "name": "BMW M4 F82",
+    "file": "models/23-bmw-m4-f82.glb",
+    "dimensionsMetres": {
+      "length": 4.67,
+      "width": 1.87,
+      "height": 1.38
+    },
+    "wheels": [
+      {
+        "name": "FR",
+        "radius": 0.3352402402402403,
+        "steers": true
+      },
+      {
+        "name": "FL",
+        "radius": 0.3352402402402403,
+        "steers": true
+      },
+      {
+        "name": "RR",
+        "radius": 0.3352402402402403,
+        "steers": false
+      },
+      {
+        "name": "RL",
+        "radius": 0.3352402402402403,
+        "steers": false
+      }
+    ],
+    "bytes": 3263856
+  },
+  {
+    "name": "Chevrolet Corvette C8",
+    "file": "models/24-chevrolet-corvette-c8.glb",
+    "dimensionsMetres": {
+      "length": 4.62,
+      "width": 1.93,
+      "height": 1.23
+    },
+    "wheels": [
+      {
+        "name": "FR",
+        "radius": 0.36532474804031356,
+        "steers": true
+      },
+      {
+        "name": "FL",
+        "radius": 0.36532474804031356,
+        "steers": true
+      },
+      {
+        "name": "RR",
+        "radius": 0.36532474804031356,
+        "steers": false
+      },
+      {
+        "name": "RL",
+        "radius": 0.36532474804031356,
+        "steers": false
+      }
+    ],
+    "bytes": 3303024
+  },
+  {
+    "name": "Polestar 1 Hybrid GT",
+    "file": "models/25-polestar-1-hybrid-gt.glb",
+    "dimensionsMetres": {
+      "length": 4.58,
+      "width": 1.96,
+      "height": 1.35
+    },
+    "wheels": [
+      {
+        "name": "FR",
+        "radius": 0.3472353914002206,
+        "steers": true
+      },
+      {
+        "name": "FL",
+        "radius": 0.3472353914002206,
+        "steers": true
+      },
+      {
+        "name": "RR",
+        "radius": 0.3472353914002206,
+        "steers": false
+      },
+      {
+        "name": "RL",
+        "radius": 0.3472353914002206,
+        "steers": false
+      }
+    ],
+    "bytes": 3021212
+  },
+  {
+    "name": "Porsche 911 GT3 RS",
+    "file": "models/26-porsche-911-gt3-rs.glb",
+    "dimensionsMetres": {
+      "length": 4.57,
+      "width": 1.9,
+      "height": 1.3
+    },
+    "wheels": [
+      {
+        "name": "FR",
+        "radius": 0.3045,
+        "steers": true
+      },
+      {
+        "name": "FL",
+        "radius": 0.3045,
+        "steers": true
+      },
+      {
+        "name": "RR",
+        "radius": 0.3045,
+        "steers": false
+      },
+      {
+        "name": "RL",
+        "radius": 0.3045,
+        "steers": false
+      }
+    ],
+    "bytes": 3692776
+  },
+  {
+    "name": "Mercedes-AMG S63",
+    "file": "models/27-mercedes-amg-s63.glb",
+    "dimensionsMetres": {
+      "length": 5.29,
+      "width": 1.9,
+      "height": 1.49
+    },
+    "wheels": [
+      {
+        "name": "FR",
+        "radius": 0.371,
+        "steers": true
+      },
+      {
+        "name": "FL",
+        "radius": 0.371,
+        "steers": true
+      },
+      {
+        "name": "RR",
+        "radius": 0.371,
+        "steers": false
+      },
+      {
+        "name": "RL",
+        "radius": 0.371,
+        "steers": false
+      }
+    ],
+    "bytes": 3163968
+  },
+  {
+    "name": "Aston Martin Vanquish V12",
+    "file": "models/28-aston-martin-vanquish-v12.glb",
+    "dimensionsMetres": {
+      "length": 4.85,
+      "width": 1.98,
+      "height": 1.29
+    },
+    "wheels": [
+      {
+        "name": "FR",
+        "radius": 0.3498561507936508,
+        "steers": true
+      },
+      {
+        "name": "FL",
+        "radius": 0.3498561507936508,
+        "steers": true
+      },
+      {
+        "name": "RR",
+        "radius": 0.3498561507936508,
+        "steers": false
+      },
+      {
+        "name": "RL",
+        "radius": 0.3498561507936508,
+        "steers": false
+      }
+    ],
+    "bytes": 3133624
+  },
+  {
+    "name": "Mercedes-AMG G63 6x6",
+    "file": "models/29-mercedes-amg-g63-6x6.glb",
+    "dimensionsMetres": {
+      "length": 5.88,
+      "width": 2.11,
+      "height": 2.21
+    },
+    "wheels": [
+      {
+        "name": "FR",
+        "radius": 0.45,
+        "steers": true
+      },
+      {
+        "name": "FL",
+        "radius": 0.45,
+        "steers": true
+      },
+      {
+        "name": "RR",
+        "radius": 0.45,
+        "steers": false
+      },
+      {
+        "name": "RL",
+        "radius": 0.45,
+        "steers": false
+      },
+      {
+        "name": "R2R",
+        "radius": 0.45,
+        "steers": false
+      },
+      {
+        "name": "R2L",
+        "radius": 0.45,
+        "steers": false
+      }
+    ],
+    "bytes": 3166580
+  },
+  {
+    "name": "Ferrari SF90 Stradale",
+    "file": "models/30-ferrari-sf90-stradale.glb",
+    "dimensionsMetres": {
+      "length": 4.71,
+      "width": 1.97,
+      "height": 1.19
+    },
+    "wheels": [
+      {
+        "name": "FR",
+        "radius": 0.326372654155496,
+        "steers": true
+      },
+      {
+        "name": "FL",
+        "radius": 0.326372654155496,
+        "steers": true
+      },
+      {
+        "name": "RR",
+        "radius": 0.326372654155496,
+        "steers": false
+      },
+      {
+        "name": "RL",
+        "radius": 0.326372654155496,
+        "steers": false
+      }
+    ],
+    "bytes": 3112332
+  },
+  {
+    "name": "Bugatti Veyron 16.4",
+    "file": "models/31-bugatti-veyron-16-4.glb",
+    "dimensionsMetres": {
+      "length": 4.46,
+      "width": 1.99,
+      "height": 1.2
+    },
+    "wheels": [
+      {
+        "name": "FR",
+        "radius": 0.32912067352666047,
+        "steers": true
+      },
+      {
+        "name": "FL",
+        "radius": 0.32912067352666047,
+        "steers": true
+      },
+      {
+        "name": "RR",
+        "radius": 0.32912067352666047,
+        "steers": false
+      },
+      {
+        "name": "RL",
+        "radius": 0.32912067352666047,
+        "steers": false
+      }
+    ],
+    "bytes": 3546184
+  },
+  {
+    "name": "Rimac Nevera",
+    "file": "models/32-rimac-nevera.glb",
+    "dimensionsMetres": {
+      "length": 4.75,
+      "width": 1.98,
+      "height": 1.2
+    },
+    "wheels": [
+      {
+        "name": "FR",
+        "radius": 0.3287467157120336,
+        "steers": true
+      },
+      {
+        "name": "FL",
+        "radius": 0.3287467157120336,
+        "steers": true
+      },
+      {
+        "name": "RR",
+        "radius": 0.3287467157120336,
+        "steers": false
+      },
+      {
+        "name": "RL",
+        "radius": 0.3287467157120336,
+        "steers": false
+      }
+    ],
+    "bytes": 3421200
+  },
+  {
+    "name": "Koenigsegg Jesko Absolut",
+    "file": "models/33-koenigsegg-jesko-absolut.glb",
+    "dimensionsMetres": {
+      "length": 4.84,
+      "width": 2.03,
+      "height": 1.21
+    },
+    "wheels": [
+      {
+        "name": "FR",
+        "radius": 0.3375690607734807,
+        "steers": true
+      },
+      {
+        "name": "FL",
+        "radius": 0.3375690607734807,
+        "steers": true
+      },
+      {
+        "name": "RR",
+        "radius": 0.3375690607734807,
+        "steers": false
+      },
+      {
+        "name": "RL",
+        "radius": 0.3375690607734807,
+        "steers": false
+      }
+    ],
+    "bytes": 3085100
+  },
+  {
+    "name": "Betoniarka W16 Quad Turbo",
+    "file": "models/34-betoniarka-w16-quad-turbo.glb",
+    "dimensionsMetres": {
+      "length": 7.3,
+      "width": 2.5,
+      "height": 3.25
+    },
+    "wheels": [
+      {
+        "name": "FR",
+        "radius": 0.49,
+        "steers": true
+      },
+      {
+        "name": "FL",
+        "radius": 0.49,
+        "steers": true
+      },
+      {
+        "name": "RR",
+        "radius": 0.49,
+        "steers": false
+      },
+      {
+        "name": "RL",
+        "radius": 0.49,
+        "steers": false
+      },
+      {
+        "name": "R2R",
+        "radius": 0.49,
+        "steers": false
+      },
+      {
+        "name": "R2L",
+        "radius": 0.49,
+        "steers": false
+      }
+    ],
+    "bytes": 1604720
+  },
+  {
+    "name": "Gierkowóz Prototype",
+    "file": "models/35-gierkowoz-prototype.glb",
+    "dimensionsMetres": {
+      "length": 4.65,
+      "width": 1.9,
+      "height": 1.4
+    },
+    "wheels": [
+      {
+        "name": "FR",
+        "radius": 0.3808069883527454,
+        "steers": true
+      },
+      {
+        "name": "FL",
+        "radius": 0.3808069883527454,
+        "steers": true
+      },
+      {
+        "name": "RR",
+        "radius": 0.3808069883527454,
+        "steers": false
+      },
+      {
+        "name": "RL",
+        "radius": 0.3808069883527454,
+        "steers": false
+      }
+    ],
+    "bytes": 3281500
+  },
+  {
+    "name": "Honda Civic Type R FN2",
+    "file": "models/36-honda-civic-type-r-fn2.glb",
+    "dimensionsMetres": {
+      "length": 4.27,
+      "width": 1.78,
+      "height": 1.46
+    },
+    "wheels": [
+      {
+        "name": "FR",
+        "radius": 0.3460714285714286,
+        "steers": true
+      },
+      {
+        "name": "FL",
+        "radius": 0.3460714285714286,
+        "steers": true
+      },
+      {
+        "name": "RR",
+        "radius": 0.3460714285714286,
+        "steers": false
+      },
+      {
+        "name": "RL",
+        "radius": 0.3460714285714286,
+        "steers": false
+      }
+    ],
+    "bytes": 3085428
+  },
+  {
+    "name": "Mercedes-Benz W124",
+    "file": "models/37-mercedes-benz-w124.glb",
+    "dimensionsMetres": {
+      "length": 4.74,
+      "width": 1.74,
+      "height": 1.43
+    },
+    "wheels": [
+      {
+        "name": "FR",
+        "radius": 0.2964067098293113,
+        "steers": true
+      },
+      {
+        "name": "FL",
+        "radius": 0.2964067098293113,
+        "steers": true
+      },
+      {
+        "name": "RR",
+        "radius": 0.2964067098293113,
+        "steers": false
+      },
+      {
+        "name": "RL",
+        "radius": 0.2964067098293113,
+        "steers": false
+      }
+    ],
+    "bytes": 3113724
+  },
+  {
+    "name": "Ford Focus Mk2 ST",
+    "file": "models/38-ford-focus-mk2-st.glb",
+    "dimensionsMetres": {
+      "length": 4.34,
+      "width": 1.84,
+      "height": 1.44
+    },
+    "wheels": [
+      {
+        "name": "FR",
+        "radius": 0.3392,
+        "steers": true
+      },
+      {
+        "name": "FL",
+        "radius": 0.3392,
+        "steers": true
+      },
+      {
+        "name": "RR",
+        "radius": 0.3392,
+        "steers": false
+      },
+      {
+        "name": "RL",
+        "radius": 0.3392,
+        "steers": false
+      }
+    ],
+    "bytes": 3011148
+  },
+  {
+    "name": "Renault Clio III RS",
+    "file": "models/39-renault-clio-iii-rs.glb",
+    "dimensionsMetres": {
+      "length": 4.03,
+      "width": 1.77,
+      "height": 1.49
+    },
+    "wheels": [
+      {
+        "name": "FR",
+        "radius": 0.2984935622317597,
+        "steers": true
+      },
+      {
+        "name": "FL",
+        "radius": 0.2984935622317597,
+        "steers": true
+      },
+      {
+        "name": "RR",
+        "radius": 0.2984935622317597,
+        "steers": false
+      },
+      {
+        "name": "RL",
+        "radius": 0.2984935622317597,
+        "steers": false
+      }
+    ],
+    "bytes": 3057908
+  },
+  {
+    "name": "Alfa Romeo 159",
+    "file": "models/40-alfa-romeo-159.glb",
+    "dimensionsMetres": {
+      "length": 4.66,
+      "width": 1.83,
+      "height": 1.42
+    },
+    "wheels": [
+      {
+        "name": "FR",
+        "radius": 0.3435343137254902,
+        "steers": true
+      },
+      {
+        "name": "FL",
+        "radius": 0.3435343137254902,
+        "steers": true
+      },
+      {
+        "name": "RR",
+        "radius": 0.3435343137254902,
+        "steers": false
+      },
+      {
+        "name": "RL",
+        "radius": 0.3435343137254902,
+        "steers": false
+      }
+    ],
+    "bytes": 3127832
+  },
+  {
+    "name": "Fiat Grande Punto",
+    "file": "models/41-fiat-grande-punto.glb",
+    "dimensionsMetres": {
+      "length": 4.03,
+      "width": 1.69,
+      "height": 1.49
+    },
+    "wheels": [
+      {
+        "name": "FR",
+        "radius": 0.3286,
+        "steers": true
+      },
+      {
+        "name": "FL",
+        "radius": 0.3286,
+        "steers": true
+      },
+      {
+        "name": "RR",
+        "radius": 0.3286,
+        "steers": false
+      },
+      {
+        "name": "RL",
+        "radius": 0.3286,
+        "steers": false
+      }
+    ],
+    "bytes": 2890320
+  },
+  {
+    "name": "Skoda Octavia II Combi",
+    "file": "models/42-skoda-octavia-ii-combi.glb",
+    "dimensionsMetres": {
+      "length": 4.57,
+      "width": 1.77,
+      "height": 1.47
+    },
+    "wheels": [
+      {
+        "name": "FR",
+        "radius": 0.3218691588785047,
+        "steers": true
+      },
+      {
+        "name": "FL",
+        "radius": 0.3218691588785047,
+        "steers": true
+      },
+      {
+        "name": "RR",
+        "radius": 0.3218691588785047,
+        "steers": false
+      },
+      {
+        "name": "RL",
+        "radius": 0.3218691588785047,
+        "steers": false
+      }
+    ],
+    "bytes": 3100660
+  },
+  {
+    "name": "Volvo S60 T6 R-Design",
+    "file": "models/43-volvo-s60-t6-r-design.glb",
+    "dimensionsMetres": {
+      "length": 4.76,
+      "width": 1.85,
+      "height": 1.43
+    },
+    "wheels": [
+      {
+        "name": "FR",
+        "radius": 0.36040000000000005,
+        "steers": true
+      },
+      {
+        "name": "FL",
+        "radius": 0.36040000000000005,
+        "steers": true
+      },
+      {
+        "name": "RR",
+        "radius": 0.36040000000000005,
+        "steers": false
+      },
+      {
+        "name": "RL",
+        "radius": 0.36040000000000005,
+        "steers": false
+      }
+    ],
+    "bytes": 3091960
+  },
+  {
+    "name": "Audi R8",
+    "file": "models/44-audi-r8.glb",
+    "dimensionsMetres": {
+      "length": 4.43,
+      "width": 1.94,
+      "height": 1.24
+    },
+    "wheels": [
+      {
+        "name": "FR",
+        "radius": 0.3316513761467889,
+        "steers": true
+      },
+      {
+        "name": "FL",
+        "radius": 0.3316513761467889,
+        "steers": true
+      },
+      {
+        "name": "RR",
+        "radius": 0.3316513761467889,
+        "steers": false
+      },
+      {
+        "name": "RL",
+        "radius": 0.3316513761467889,
+        "steers": false
+      }
+    ],
+    "bytes": 3806668
+  },
+  {
+    "name": "Skoda Octavia vRS",
+    "file": "models/45-skoda-octavia-vrs.glb",
+    "dimensionsMetres": {
+      "length": 4.7,
+      "width": 1.83,
+      "height": 1.46
+    },
+    "wheels": [
+      {
+        "name": "FR",
+        "radius": 0.36040000000000005,
+        "steers": true
+      },
+      {
+        "name": "FL",
+        "radius": 0.36040000000000005,
+        "steers": true
+      },
+      {
+        "name": "RR",
+        "radius": 0.36040000000000005,
+        "steers": false
+      },
+      {
+        "name": "RL",
+        "radius": 0.36040000000000005,
+        "steers": false
+      }
+    ],
+    "bytes": 3101848
+  },
+  {
+    "name": "Peugeot RCZ 1.6 THP",
+    "file": "models/46-peugeot-rcz-1-6-thp.glb",
+    "dimensionsMetres": {
+      "length": 4.287,
+      "width": 1.845,
+      "height": 1.362
+    },
+    "wheels": [
+      {
+        "name": "FR",
+        "radius": 0.335,
+        "steers": true
+      },
+      {
+        "name": "FL",
+        "radius": 0.335,
+        "steers": true
+      },
+      {
+        "name": "RR",
+        "radius": 0.335,
+        "steers": false
+      },
+      {
+        "name": "RL",
+        "radius": 0.335,
+        "steers": false
+      }
+    ],
+    "bytes": 3478872
+  }
+]

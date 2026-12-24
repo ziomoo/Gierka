@@ -9,7 +9,7 @@ import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import { RacingAudioEngine } from '../game/audio';
 import { AI_RIVAL_NAMES, CAR_CATALOG, TRACK_CATALOG } from '../game/catalog';
 import { GamepadBrand, GamepadManager } from '../game/gamepad';
-import { buildCarModel, CarModelRig } from '../game/models';
+import { createV7VehicleRig, V7VehicleRig } from '../game/v7Vehicles';
 import {
   AiRivalSim,
   computeAdjustedRaceStandings,
@@ -538,17 +538,18 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     // Runtime state
     let worldGroup: THREE.Group | null = null;
     let showcaseGroup: THREE.Group | null = null;
-    let showcaseCarRig: CarModelRig | null = null;
+    let showcaseCarRig: V7VehicleRig | null = null;
     let showcaseCarId: CarId | null = null;
     let showcaseCarColor: string | undefined = undefined;
     let showcaseLiveryKey = '';
 
-    let playerRig: CarModelRig | null = null;
-    let ghostRig: CarModelRig | null = null;
+    let playerRig: V7VehicleRig | null = null;
+    let ghostRig: V7VehicleRig | null = null;
     let racingLineMesh: THREE.Mesh | null = null;
     let racingLineColorAccum = 0;
-    let rivalRigs: CarModelRig[] = [];
-    const mpRemoteRigs = new Map<string, CarModelRig>();
+    let rivalRigs: V7VehicleRig[] = [];
+    let rivalPrevHeadings: number[] = [];
+    const mpRemoteRigs = new Map<string, V7VehicleRig>();
     let currentSpline: TrackSpline | null = null;
     let playerSim: VehicleSimState | null = null;
     let rivalsSim: AiRivalSim[] = [];
@@ -1159,20 +1160,28 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       const livKey = targetLivery
         ? `${targetLivery.paintColor ?? ''}|${targetLivery.rimColor ?? ''}|${targetLivery.decalStyle ?? ''}|${targetLivery.decalColor ?? ''}`
         : '';
-      if (showcaseCarId !== targetCarId || showcaseCarColor !== targetColor || showcaseLiveryKey !== livKey) {
+      if (showcaseCarId !== targetCarId) {
         if (showcaseCarRig) {
           showcaseGroup.remove(showcaseCarRig.root);
+          showcaseCarRig.dispose();
         }
-        showcaseCarRig = buildCarModel(
-          targetCarId,
-          textures.shadowDiscMap,
-          0.02,
-          targetColor,
+        showcaseCarRig = createV7VehicleRig(targetCarId, {
+          shadowDiscMap: textures.shadowDiscMap,
+          rideHeightDrop: 0.015,
+          customPaintHex: targetColor,
+          customLivery: targetLivery,
           isSoftwareGl,
-          targetLivery,
-        );
+          forceLod0: true,
+        });
         showcaseGroup.add(showcaseCarRig.root);
         showcaseCarId = targetCarId;
+        showcaseCarColor = targetColor;
+        showcaseLiveryKey = livKey;
+      } else if (showcaseCarRig && (showcaseCarColor !== targetColor || showcaseLiveryKey !== livKey)) {
+        showcaseCarRig.setPaint(
+          targetLivery?.paintColor || targetColor || '',
+          targetLivery?.rimColor || '',
+        );
         showcaseCarColor = targetColor;
         showcaseLiveryKey = livKey;
       }
@@ -1180,12 +1189,12 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       scene.background = new THREE.Color('#0c1222');
       scene.fog = new THREE.FogExp2('#161b30', 0.0085);
       keyLight.color.setHex(0xfff4e0);
-      keyLight.intensity = 2.05;
+      keyLight.intensity = 2.45;
       rimLight.color.setHex(0x38bdf8);
-      rimLight.intensity = 1.45;
-      hemiLight.color.setHex(0xc7d2fe);
-      hemiLight.groundColor.setHex(0x333c4d);
-      hemiLight.intensity = 0.88;
+      rimLight.intensity = 1.65;
+      hemiLight.color.setHex(0xdbeafe);
+      hemiLight.groundColor.setHex(0x3b4458);
+      hemiLight.intensity = 1.05;
     };
 
     const disposeWorldGroup = () => {
@@ -1215,6 +1224,26 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           aw.bumpMap?.dispose();
           aw.foamMat?.dispose();
         }
+        // Detach and dispose V7 GLB vehicle rigs FIRST so cached template geometries
+        // are NEVER disposed by the track worldGroup mesh traversal below!
+        if (playerRig) {
+          worldGroup.remove(playerRig.root);
+          playerRig.dispose();
+        }
+        if (ghostRig) {
+          worldGroup.remove(ghostRig.root);
+          ghostRig.dispose();
+        }
+        for (const rRig of rivalRigs) {
+          worldGroup.remove(rRig.root);
+          rRig.dispose();
+        }
+        for (const mRig of mpRemoteRigs.values()) {
+          worldGroup.remove(mRig.root);
+          mRig.dispose();
+        }
+        mpRemoteRigs.clear();
+
         scene.remove(worldGroup);
         worldGroup.traverse((obj) => {
           if ((obj as THREE.Mesh).isMesh) {
@@ -1228,6 +1257,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       ghostRig = null;
       racingLineMesh = null;
       rivalRigs = [];
+      rivalPrevHeadings = [];
     };
 
     const setupPlayableRun = () => {
@@ -1388,7 +1418,14 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
 
       const customColor = prog.carColors?.[cId];
       const customLivery = prog.carLiveries?.[cId];
-      playerRig = buildCarModel(cId, textures.shadowDiscMap, stats.rideHeightDrop, customColor, isSoftwareGl, customLivery);
+      playerRig = createV7VehicleRig(cId, {
+        shadowDiscMap: textures.shadowDiscMap,
+        rideHeightDrop: stats.rideHeightDrop,
+        customPaintHex: customColor,
+        customLivery,
+        isSoftwareGl,
+        forceLod0: true,
+      });
       playerRig.root.rotation.order = 'YXZ';
       playerRig.root.position.set(playerSim.x, playerSim.y, playerSim.z);
       playerRig.root.rotation.y = -playerSim.heading;
@@ -1405,17 +1442,12 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       activeSavedGhost = curMode === 'training' ? prog.ghostRuns?.[tId] : undefined;
       if (curMode === 'training' && activeSavedGhost && activeSavedGhost.frames.length > 0) {
         const gCarId = activeSavedGhost.carId in CAR_CATALOG ? activeSavedGhost.carId : cId;
-        ghostRig = buildCarModel(gCarId, textures.shadowDiscMap, 0.02, '#38bdf8', true);
-        const ghostMat = new THREE.MeshBasicMaterial({
-          color: 0x38bdf8,
-          transparent: true,
-          opacity: 0.36,
-          depthWrite: false,
-        });
-        ghostRig.root.traverse((obj) => {
-          if ((obj as THREE.Mesh).isMesh) {
-            (obj as THREE.Mesh).material = ghostMat;
-          }
+        ghostRig = createV7VehicleRig(gCarId, {
+          shadowDiscMap: textures.shadowDiscMap,
+          rideHeightDrop: 0.02,
+          isSoftwareGl,
+          isGhost: true,
+          forceLod0: false,
         });
         ghostRig.root.rotation.order = 'YXZ';
         const f0 = activeSavedGhost.frames[0];
@@ -1426,15 +1458,22 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         ghostRig = null;
       }
 
-      // Rivals: Multiplayer remote rigs, Boss 1v1, or 7 AI Rivals
+      // Rivals: Multiplayer remote rigs, Boss 1v1, or 7 AI Rivals (with LOD1 support!)
       mpRemoteRigs.clear();
       const mpNowSetup = mpSessionRef.current;
       if (mpNowSetup?.active) {
         rivalsSim = [];
         rivalRigs = [];
+        rivalPrevHeadings = [];
         for (const rp of mpNowSetup.remotePlayers) {
           if (rp.id === mpNowSetup.myPlayerId) continue;
-          const rig = buildCarModel(rp.carId, textures.shadowDiscMap, 0.02, rp.color, isSoftwareGl);
+          const rig = createV7VehicleRig(rp.carId, {
+            shadowDiscMap: textures.shadowDiscMap,
+            rideHeightDrop: 0.02,
+            customPaintHex: rp.color,
+            isSoftwareGl,
+            forceLod0: false,
+          });
           rig.root.rotation.order = 'YXZ';
           rig.root.position.set(playerSim.x, playerSim.y, playerSim.z);
           rig.root.rotation.y = -playerSim.heading;
@@ -1444,26 +1483,40 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       } else if (isBossDuelRef.current) {
         const boss = createBossGierekRival(spline);
         rivalsSim = [boss];
-        const bossRig = buildCarModel('gierkowoz', textures.shadowDiscMap, 0.02, '#7f1d1d', isSoftwareGl);
+        const bossRig = createV7VehicleRig('gierkowoz', {
+          shadowDiscMap: textures.shadowDiscMap,
+          rideHeightDrop: 0.02,
+          customPaintHex: '#7f1d1d',
+          isSoftwareGl,
+          forceLod0: false,
+        });
         bossRig.root.rotation.order = 'YXZ';
         bossRig.root.position.set(boss.x, boss.y, boss.z);
         bossRig.root.rotation.y = -boss.heading;
         worldGroup.add(bossRig.root);
         rivalRigs = [bossRig];
+        rivalPrevHeadings = [boss.heading];
       } else if (track.eventType === 'race' && curMode !== 'training' && curMode !== 'drift_tutorial') {
         const rivalPool = getRivalCarPoolForDifficulty(difficultyRef.current, cId);
         rivalsSim = createAiRivals(spline, difficultyRef.current, AI_RIVAL_NAMES, rivalPool);
         rivalRigs = rivalsSim.map((r) => {
-          const rig = buildCarModel(r.carId, textures.shadowDiscMap, 0.02, undefined, isSoftwareGl);
+          const rig = createV7VehicleRig(r.carId, {
+            shadowDiscMap: textures.shadowDiscMap,
+            rideHeightDrop: 0.02,
+            isSoftwareGl,
+            forceLod0: false,
+          });
           rig.root.rotation.order = 'YXZ';
           rig.root.position.set(r.x, r.y, r.z);
           rig.root.rotation.y = -r.heading;
           worldGroup!.add(rig.root);
           return rig;
         });
+        rivalPrevHeadings = rivalsSim.map((r) => r.heading);
       } else {
         rivalsSim = [];
         rivalRigs = [];
+        rivalPrevHeadings = [];
       }
 
       // Compute player & rival car ratings + rating-based payout multiplier + grid scoreboard
@@ -1499,7 +1552,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         const arcStep = spline.totalLength / Math.max(1, nSamples);
         const samplesPerRow = Math.max(2, Math.round(7.4 / Math.max(0.5, arcStep)));
         const poleOffsetBack = Math.max(2, Math.round(8 / Math.max(0.5, arcStep)));
-        const rivalById = new Map<string, { sim: AiRivalSim; rig: CarModelRig }>();
+        const rivalById = new Map<string, { sim: AiRivalSim; rig: V7VehicleRig }>();
         rivalsSim.forEach((r, idx) => {
           rivalById.set(r.id, { sim: r, rig: rivalRigs[idx] });
         });
@@ -1977,8 +2030,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         }
 
         // Dynamic showroom fill light follows camera gently so every car angle is brightly lit
-        showroomFillLight.intensity = viewKey === 'garage' ? 6.0 : 4.2;
-        showroomFillLight.position.set(camX * 0.75, camY + 1.5, camZ * 0.75);
+        showroomFillLight.intensity = viewKey === 'garage' ? 7.2 : 4.8;
+        showroomFillLight.position.set(camX * 0.75, camY + 1.6, camZ * 0.75);
 
         if (showcaseGroup) {
           const bL = showcaseGroup.userData.beamGroupL as THREE.Group | undefined;
@@ -2002,8 +2055,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           }
         }
 
-        if (showcaseCarRig?.mixerDrum) {
-          showcaseCarRig.mixerDrum.rotation.x += dt * 0.8;
+        if (showcaseCarRig) {
+          showcaseCarRig.updateWheels(dt, 0, Math.sin(showcaseAngle * 0.45) * 0.08);
         }
         keyLight.position.set(14, 22, 12);
         keyLight.target.position.set(0, 0, 0);
@@ -2248,6 +2301,10 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
                 ghostRig.root.rotation.y = -gPose.h;
                 ghostRig.root.rotation.z = gPose.p;
                 ghostRig.bodyGroup.rotation.x = gPose.r;
+                const gDist = ghostRig.root.position.distanceTo(camera.position);
+                if (ghostRig.activeLod === 0 && gDist > 46) ghostRig.setLod(true);
+                else if (ghostRig.activeLod === 1 && gDist < 38) ghostRig.setLod(false);
+                ghostRig.updateWheels(dt, 18, 0);
               } else {
                 ghostRig.root.visible = false;
               }
@@ -2287,15 +2344,9 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           playerRig.bodyGroup.rotation.x += (targetRoll - playerRig.bodyGroup.rotation.x) * Math.min(1, dt * 8.5);
           playerRig.bodyGroup.rotation.z += (targetPitch - playerRig.bodyGroup.rotation.z) * Math.min(1, dt * 7);
 
-          playerRig.frontLeftPivot.rotation.y = -playerSim.wheelSteerAngle;
-          playerRig.frontRightPivot.rotation.y = -playerSim.wheelSteerAngle;
-          for (const w of playerRig.wheels) {
-            w.rotation.z = -playerSim.wheelSpinAngle;
-          }
-          if (playerRig.mixerDrum) {
-            playerRig.mixerDrum.rotation.x += dt * (1.2 + playerSim.rpm / 2000);
-          }
-          playerRig.brakeLightsMat.emissiveIntensity = inputs.brake > 0 || inputs.handbrake ? 3.0 : 0.65;
+          // Drive V7 GLB wheels via createWheelController (dt, signed m/s, steer rad)
+          playerRig.updateWheels(dt, fwdSpeed, playerSim.wheelSteerAngle);
+          playerRig.setBraking(inputs.brake > 0 || inputs.handbrake);
           for (const fl of playerRig.nitroFlames) {
             fl.visible = playerSim.nitroActive;
             if (playerSim.nitroActive) {
@@ -2318,8 +2369,20 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             rig.root.position.set(r.x, r.y, r.z);
             rig.root.rotation.y = -r.heading;
             rig.root.rotation.z = rPitch;
-            for (const w of rig.wheels) w.rotation.z = -r.wheelSpinAngle;
-            if (rig.mixerDrum) rig.mixerDrum.rotation.x += dt * 2.5;
+
+            // Smooth front-wheel steer estimate from AI heading rate + real wheel spin from speedMs
+            const prevH = rivalPrevHeadings[i] ?? r.heading;
+            let dH = r.heading - prevH;
+            while (dH > Math.PI) dH -= Math.PI * 2;
+            while (dH < -Math.PI) dH += Math.PI * 2;
+            rivalPrevHeadings[i] = r.heading;
+            const rSteer = dt > 1e-4 ? THREE.MathUtils.clamp((dH / dt) * 0.24, -0.45, 0.45) : 0;
+            rig.updateWheels(dt, r.speedMs, rSteer);
+
+            // Distance-based LOD1 switching with hysteresis to eliminate flickering
+            const rDist = rig.root.position.distanceTo(camera.position);
+            if (rig.activeLod === 0 && rDist > 46) rig.setLod(true);
+            else if (rig.activeLod === 1 && rDist < 38) rig.setLod(false);
           }
 
           // Real-Time Multiplayer Pose Streaming & Remote Car Interpolation
@@ -2345,7 +2408,13 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
               if (rp.id === mpActive.myPlayerId) continue;
               let rig = mpRemoteRigs.get(rp.id);
               if (!rig && worldGroup) {
-                rig = buildCarModel(rp.carId, textures.shadowDiscMap, 0.02, rp.color, isSoftwareGl);
+                rig = createV7VehicleRig(rp.carId, {
+                  shadowDiscMap: textures.shadowDiscMap,
+                  rideHeightDrop: 0.02,
+                  customPaintHex: rp.color,
+                  isSoftwareGl,
+                  forceLod0: false,
+                });
                 rig.root.rotation.order = 'YXZ';
                 worldGroup.add(rig.root);
                 mpRemoteRigs.set(rp.id, rig);
@@ -2369,11 +2438,12 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
               while (dAng > Math.PI) dAng -= Math.PI * 2;
               while (dAng < -Math.PI) dAng += Math.PI * 2;
               rig.root.rotation.y += dAng * lerpT;
-              rig.frontLeftPivot.rotation.y = -pose.wheelSteerAngle;
-              rig.frontRightPivot.rotation.y = -pose.wheelSteerAngle;
-              rig.brakeLightsMat.emissiveIntensity = pose.braking ? 3.0 : 0.65;
-              const spinDelta = pose.speedMs * dt * 2.8;
-              for (const w of rig.wheels) w.rotation.z -= spinDelta;
+              rig.updateWheels(dt, pose.speedMs, pose.wheelSteerAngle);
+              rig.setBraking(pose.braking);
+
+              const mDist = rig.root.position.distanceTo(camera.position);
+              if (rig.activeLod === 0 && mDist > 46) rig.setLod(true);
+              else if (rig.activeLod === 1 && mDist < 38) rig.setLod(false);
 
               if (mpActive.collisionsEnabled !== false && !countdownActive && !playerSim.fallingOff && !pose.finished) {
                 resolveCarToCarCollision(
@@ -2549,16 +2619,11 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         const fwdZ = Math.sin(playerSim.heading);
         const carHeight = CAR_CATALOG[cId].dimensions.height;
 
-        for (const part of playerRig.cabinExteriorParts) {
-          part.visible = camMode !== 'first';
-        }
+        playerRig.setExteriorVisible(camMode !== 'first' || introCutsceneSec > 0);
 
         if (introCutsceneSec > 0) {
           // Aerial overhead sweep framing ALL vehicles lined up on the starting grid
           cockpitGroup.visible = false;
-          for (const part of playerRig.cabinExteriorParts) {
-            part.visible = true;
-          }
           const p = 1 - introCutsceneSec / Math.max(0.1, introCutsceneTotalSec);
           const orbitAngle = gridHeading + Math.PI * 0.78 - p * Math.PI * 0.62;
           const radius = 29 - p * 4.5;
@@ -2890,6 +2955,12 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       renderer.domElement.removeEventListener('webglcontextlost', onContextLost);
       renderer.domElement.removeEventListener('webglcontextrestored', onContextRestored);
       audio.dispose();
+      disposeWorldGroup();
+      if (showcaseCarRig) {
+        showcaseGroup?.remove(showcaseCarRig.root);
+        showcaseCarRig.dispose();
+        showcaseCarRig = null;
+      }
       for (const m of showcaseVolumetricMats) {
         m.dispose();
       }

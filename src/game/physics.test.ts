@@ -242,8 +242,8 @@ test('Per-gear rev limiter caps 1st gear speed while proper shifting accelerates
   );
 });
 
-test('All 35 cars compute valid realistic stats and Veyron outperforms Fabia HTP significantly', () => {
-  assert.equal(CAR_ORDER.length, 35);
+test('All 46 cars compute valid realistic stats and Veyron outperforms Fabia HTP significantly', () => {
+  assert.equal(CAR_ORDER.length, 46);
   const track = TRACK_CATALOG.autostrada_a4;
   const spline = buildTrackSpline(track);
 
@@ -727,7 +727,7 @@ test('Trackside barriers hold gentle scrapes and shatter under heavy perpendicul
   assert.ok(crashCar.brokenBarriers.size >= 1, 'Broken barrier state should persist in vehicle simulation');
 });
 
-test('All race tracks support 8 difficulty levels and all 35 vehicles have bespoke gauge themes', () => {
+test('All race tracks support 8 difficulty levels and all 46 vehicles have bespoke gauge themes', () => {
   assert.equal(MAX_DIFFICULTY, 8);
   const raceTracks = Object.values(TRACK_CATALOG).filter((t) => t.eventType === 'race');
   assert.equal(raceTracks.length, 11);
@@ -741,7 +741,7 @@ test('All race tracks support 8 difficulty levels and all 35 vehicles have bespo
   assert.equal(rivalsLv8.length, 7);
   assert.ok(rivalsLv8[0].basePaceMs > rivalsLv1[0].basePaceMs + 25);
 
-  assert.equal(CAR_ORDER.length, 35);
+  assert.equal(CAR_ORDER.length, 46);
   const seenBrands = new Set<string>();
   for (const carId of CAR_ORDER) {
     const theme = CAR_GAUGE_THEMES[carId];
@@ -751,7 +751,7 @@ test('All race tracks support 8 difficulty levels and all 35 vehicles have bespo
     assert.ok(theme.maxTachThousands >= 2.5, `${carId} tach scale should be valid (incl. tractors/EV)`);
     seenBrands.add(theme.clusterTitle);
   }
-  assert.equal(seenBrands.size, 35, 'Every car should have a unique OEM cluster theme');
+  assert.equal(seenBrands.size, 46, 'Every car should have a unique OEM cluster theme');
 });
 
 test('detectMobileTouchDevice returns false on desktop PCs and true on phones/tablets', () => {

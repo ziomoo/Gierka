@@ -33,7 +33,18 @@ export type CarId =
   | 'blysk_1000'
   | 'husar_x'
   | 'betoniarka_w16'
-  | 'gierkowoz';
+  | 'gierkowoz'
+  | 'honda_civic_fn2'
+  | 'mercedes_w124'
+  | 'ford_focus_st'
+  | 'renault_clio_rs'
+  | 'alfa_romeo_159'
+  | 'fiat_grande_punto'
+  | 'skoda_octavia_combi'
+  | 'volvo_s60_t6'
+  | 'audi_r8'
+  | 'skoda_octavia_vrs'
+  | 'peugeot_rcz';
 
 export type CarClass = 'gruz' | 'mid' | 'super' | 'hyper' | 'special';
 

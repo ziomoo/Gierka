@@ -1,0 +1,147 @@
+{
+  "archives": {
+    "eternite-v7-01.zip": {
+      "url": "https://raw.githubusercontent.com/ziomoo/Gierka/main/eternite-v7-01.zip",
+      "etag": "W/\"f5b904a87ce2f17a78aae6202c6aa87cd18642ba76c2b3091d576954b4c84d6f\"",
+      "byteLength": 18514330,
+      "extractedAt": "2026-12-24T12:29:36.904Z",
+      "files": {
+        "public/vehicles/manifest-lod1.json": 28869,
+        "public/vehicles/manifest.json": 28645,
+        "public/vehicles/models-lod1/01-fiat-126p-maluch.glb": 968760,
+        "public/vehicles/models-lod1/02-toyota-yaris.glb": 1087092,
+        "public/vehicles/models-lod1/03-peugeot-206.glb": 968732,
+        "public/vehicles/models-lod1/04-skoda-fabia-1-2-htp.glb": 1017276,
+        "public/vehicles/models-lod1/05-audi-a3-8p-1-6.glb": 1086336,
+        "public/vehicles/models-lod1/06-fso-polonez-caro.glb": 1016512,
+        "public/vehicles/models-lod1/07-ursus-c-330.glb": 885540,
+        "public/vehicles/models-lod1/08-suzuki-swift-sport.glb": 1086452,
+        "public/vehicles/models-lod1/09-ursus-c-360.glb": 903080,
+        "public/vehicles/models/01-fiat-126p-maluch.glb": 2847640,
+        "public/vehicles/models/02-toyota-yaris.glb": 3131436,
+        "public/vehicles/models/03-peugeot-206.glb": 2846032,
+        "public/vehicles/models/04-skoda-fabia-1-2-htp.glb": 2998080,
+        "public/vehicles/models/05-audi-a3-8p-1-6.glb": 3139616,
+        "public/vehicles/models/06-fso-polonez-caro.glb": 3002032,
+        "public/vehicles/models/07-ursus-c-330.glb": 2726988,
+        "public/vehicles/models/08-suzuki-swift-sport.glb": 3137316,
+        "public/vehicles/models/09-ursus-c-360.glb": 2774204,
+        "src/three-adapter.mjs": 2272
+      }
+    },
+    "eternite-v7-02.zip": {
+      "url": "https://raw.githubusercontent.com/ziomoo/Gierka/main/eternite-v7-02.zip",
+      "etag": "W/\"12420e4b683db0b2e9724312962f4937333bd67a54e63018f0857c9b87988a2a\"",
+      "byteLength": 19067728,
+      "extractedAt": "2026-12-24T12:29:38.310Z",
+      "files": {
+        "public/vehicles/models-lod1/10-opel-astra-h-hatchback.glb": 1098100,
+        "public/vehicles/models-lod1/11-dacia-duster-4x4.glb": 1070112,
+        "public/vehicles/models-lod1/12-seat-ibiza-cupra.glb": 1055620,
+        "public/vehicles/models-lod1/13-volkswagen-passat-b5.glb": 1099868,
+        "public/vehicles/models-lod1/14-toyota-gt86.glb": 1209776,
+        "public/vehicles/models-lod1/15-toyota-rav4-hybrid-awd.glb": 1192092,
+        "public/vehicles/models-lod1/16-vw-golf-5-gti.glb": 1029000,
+        "public/vehicles/models/10-opel-astra-h-hatchback.glb": 3165564,
+        "public/vehicles/models/11-dacia-duster-4x4.glb": 3081232,
+        "public/vehicles/models/12-seat-ibiza-cupra.glb": 3028740,
+        "public/vehicles/models/13-volkswagen-passat-b5.glb": 3181516,
+        "public/vehicles/models/14-toyota-gt86.glb": 3535020,
+        "public/vehicles/models/15-toyota-rav4-hybrid-awd.glb": 3493520,
+        "public/vehicles/models/16-vw-golf-5-gti.glb": 3068560,
+        "public/vehicles/models/17-audi-tt-2-0-tfsi-quattro.glb": 3214340
+      }
+    },
+    "eternite-v7-03.zip": {
+      "url": "https://raw.githubusercontent.com/ziomoo/Gierka/main/eternite-v7-03.zip",
+      "etag": "W/\"6cb3d74369b06d091e555f834d10b478746b94680f497ce4d0064e1d2c4e1cac\"",
+      "byteLength": 18665985,
+      "extractedAt": "2026-12-24T12:29:39.644Z",
+      "files": {
+        "public/vehicles/models-lod1/17-audi-tt-2-0-tfsi-quattro.glb": 1114092,
+        "public/vehicles/models-lod1/18-hyundai-i30-n-performance.glb": 1192000,
+        "public/vehicles/models-lod1/19-bmw-e39-v8.glb": 1141016,
+        "public/vehicles/models-lod1/20-toyota-supra-mk4-2jz-gte.glb": 1099892,
+        "public/vehicles/models-lod1/21-audi-a8-d3-v8.glb": 1139120,
+        "public/vehicles/models-lod1/22-audi-rs3-2-5-tfsi.glb": 1277092,
+        "public/vehicles/models-lod1/23-bmw-m4-f82.glb": 1133548,
+        "public/vehicles/models-lod1/24-chevrolet-corvette-c8.glb": 1138824,
+        "public/vehicles/models/18-hyundai-i30-n-performance.glb": 3467520,
+        "public/vehicles/models/19-bmw-e39-v8.glb": 3296564,
+        "public/vehicles/models/20-toyota-supra-mk4-2jz-gte.glb": 3175520,
+        "public/vehicles/models/21-audi-a8-d3-v8.glb": 3299948,
+        "public/vehicles/models/22-audi-rs3-2-5-tfsi.glb": 3756476,
+        "public/vehicles/models/23-bmw-m4-f82.glb": 3263856,
+        "public/vehicles/models/24-chevrolet-corvette-c8.glb": 3303024
+      }
+    },
+    "eternite-v7-04.zip": {
+      "url": "https://raw.githubusercontent.com/ziomoo/Gierka/main/eternite-v7-04.zip",
+      "etag": "W/\"ee041caa81b4ac7826cacdeb8a00987b57457b707325bdc78de1427e9b0f1e64\"",
+      "byteLength": 19033137,
+      "extractedAt": "2026-12-24T12:29:40.972Z",
+      "files": {
+        "public/vehicles/models-lod1/25-polestar-1-hybrid-gt.glb": 1055112,
+        "public/vehicles/models-lod1/26-porsche-911-gt3-rs.glb": 1267288,
+        "public/vehicles/models-lod1/27-mercedes-amg-s63.glb": 1100488,
+        "public/vehicles/models-lod1/28-aston-martin-vanquish-v12.glb": 1090364,
+        "public/vehicles/models-lod1/29-mercedes-amg-g63-6x6.glb": 1170708,
+        "public/vehicles/models-lod1/30-ferrari-sf90-stradale.glb": 1074784,
+        "public/vehicles/models-lod1/31-bugatti-veyron-16-4.glb": 1224596,
+        "public/vehicles/models/25-polestar-1-hybrid-gt.glb": 3021212,
+        "public/vehicles/models/26-porsche-911-gt3-rs.glb": 3692776,
+        "public/vehicles/models/27-mercedes-amg-s63.glb": 3163968,
+        "public/vehicles/models/28-aston-martin-vanquish-v12.glb": 3133624,
+        "public/vehicles/models/29-mercedes-amg-g63-6x6.glb": 3166580,
+        "public/vehicles/models/30-ferrari-sf90-stradale.glb": 3112332,
+        "public/vehicles/models/31-bugatti-veyron-16-4.glb": 3546184,
+        "public/vehicles/models/32-rimac-nevera.glb": 3421200
+      }
+    },
+    "eternite-v7-05.zip": {
+      "url": "https://raw.githubusercontent.com/ziomoo/Gierka/main/eternite-v7-05.zip",
+      "etag": "W/\"3b347874e2ed381d1f2ca8704944b6fcac788c02ccef601bcd142cf69a86bd14\"",
+      "byteLength": 17880439,
+      "extractedAt": "2026-12-24T12:29:42.305Z",
+      "files": {
+        "public/vehicles/models-lod1/32-rimac-nevera.glb": 1176144,
+        "public/vehicles/models-lod1/33-koenigsegg-jesko-absolut.glb": 1067696,
+        "public/vehicles/models-lod1/34-betoniarka-w16-quad-turbo.glb": 635288,
+        "public/vehicles/models-lod1/35-gierkowoz-prototype.glb": 1131612,
+        "public/vehicles/models-lod1/36-honda-civic-type-r-fn2.glb": 1067696,
+        "public/vehicles/models-lod1/37-mercedes-benz-w124.glb": 1063584,
+        "public/vehicles/models-lod1/38-ford-focus-mk2-st.glb": 1044248,
+        "public/vehicles/models-lod1/39-renault-clio-iii-rs.glb": 1064452,
+        "public/vehicles/models-lod1/40-alfa-romeo-159.glb": 1086856,
+        "public/vehicles/models/33-koenigsegg-jesko-absolut.glb": 3085100,
+        "public/vehicles/models/34-betoniarka-w16-quad-turbo.glb": 1604720,
+        "public/vehicles/models/35-gierkowoz-prototype.glb": 3281500,
+        "public/vehicles/models/36-honda-civic-type-r-fn2.glb": 3085428,
+        "public/vehicles/models/37-mercedes-benz-w124.glb": 3113724,
+        "public/vehicles/models/38-ford-focus-mk2-st.glb": 3011148,
+        "public/vehicles/models/39-renault-clio-iii-rs.glb": 3057908,
+        "public/vehicles/models/40-alfa-romeo-159.glb": 3127832
+      }
+    },
+    "eternite-v7-06.zip": {
+      "url": "https://raw.githubusercontent.com/ziomoo/Gierka/main/eternite-v7-06.zip",
+      "etag": "W/\"c63c38950ca0771abe195740e6aeb2f86b41b074abf9b7031dd359bb63f944d5\"",
+      "byteLength": 14880473,
+      "extractedAt": "2026-12-24T12:29:43.362Z",
+      "files": {
+        "public/vehicles/models-lod1/41-fiat-grande-punto.glb": 989380,
+        "public/vehicles/models-lod1/42-skoda-octavia-ii-combi.glb": 1079608,
+        "public/vehicles/models-lod1/43-volvo-s60-t6-r-design.glb": 1075728,
+        "public/vehicles/models-lod1/44-audi-r8.glb": 1298964,
+        "public/vehicles/models-lod1/45-skoda-octavia-vrs.glb": 1077084,
+        "public/vehicles/models-lod1/46-peugeot-rcz-1-6-thp.glb": 1181392,
+        "public/vehicles/models/41-fiat-grande-punto.glb": 2890320,
+        "public/vehicles/models/42-skoda-octavia-ii-combi.glb": 3100660,
+        "public/vehicles/models/43-volvo-s60-t6-r-design.glb": 3091960,
+        "public/vehicles/models/44-audi-r8.glb": 3806668,
+        "public/vehicles/models/45-skoda-octavia-vrs.glb": 3101848,
+        "public/vehicles/models/46-peugeot-rcz-1-6-thp.glb": 3478872
+      }
+    }
+  }
+}
