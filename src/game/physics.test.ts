@@ -2155,9 +2155,9 @@ test('Graphics effect toggles default on, normalize safely, and map to quality p
   assert.equal(high.bloomEnabled, true);
   assert.equal(high.volumetricLightEnabled, true);
 
-  assert.equal(DEFAULT_GAME_SETTINGS.bloomStrength, 0.04);
-  assert.ok(DEFAULT_GAME_SETTINGS.bloomStrength <= 0.04, 'Default menu/garage bloom must match subtle in-game 0.04 (8%) level');
-  assert.equal(normalizedMissing.bloomStrength, 0.04);
+  assert.equal(DEFAULT_GAME_SETTINGS.bloomStrength, 0.05);
+  assert.ok(DEFAULT_GAME_SETTINGS.bloomStrength <= 0.05, 'Default menu/garage bloom must match 0.05 (10%) level everywhere');
+  assert.equal(normalizedMissing.bloomStrength, 0.05);
   assert.equal(normalizeSettings({ bloomStrength: -0.5 }).bloomStrength, 0);
   assert.equal(normalizeSettings({ bloomStrength: 2.0 }).bloomStrength, 0.5);
   assert.equal(normalizeSettings({ bloomStrength: 0.08 }).bloomStrength, 0.08);

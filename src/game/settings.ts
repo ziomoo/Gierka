@@ -46,7 +46,7 @@ export const DEFAULT_KEY_BINDINGS: Record<RebindAction, string> = {
 };
 
 export const MAX_BLOOM_STRENGTH = 0.5;
-export const DEFAULT_BLOOM_STRENGTH = 0.04;
+export const DEFAULT_BLOOM_STRENGTH = 0.05;
 
 export const DEFAULT_GAME_SETTINGS: GameSettings = {
   masterVolume: 0.75,

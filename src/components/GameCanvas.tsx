@@ -344,8 +344,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       const rawInitBloom =
         typeof progressRef.current.settings.bloomStrength === 'number'
           ? progressRef.current.settings.bloomStrength
-          : 0.04;
-      const initBloomStrength = Math.min(0.04, Math.max(0, rawInitBloom));
+          : 0.05;
+      const initBloomStrength = Math.min(0.05, Math.max(0, rawInitBloom));
       bloomPass = new UnrealBloomPass(
         new THREE.Vector2(Math.max(1, Math.floor(initW * 0.5)), Math.max(1, Math.floor(initH * 0.5))),
         initBloomStrength,
@@ -714,9 +714,9 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       const userBloomStrength =
         typeof settings.bloomStrength === 'number' && Number.isFinite(settings.bloomStrength)
           ? Math.max(0, Math.min(0.5, settings.bloomStrength))
-          : 0.04;
-      // Match menu, garage, and in-game racing bloom strictly to subtle 8% (0.04 of 0.50 max).
-      const bloomStrength = Math.min(userBloomStrength, 0.04);
+          : 0.05;
+      // Match menu, garage, and in-game racing bloom strictly to 10% (0.05 of 0.50 max).
+      const bloomStrength = Math.min(userBloomStrength, 0.05);
       const volumetric = perf.volumetricEnabled && settings.volumetricLightEnabled !== false;
 
       const nextKey = `${mobileNow ? 1 : 0}|${quality}|${ibl ? 1 : 0}|${toneMapping ? 1 : 0}|${softShadows ? 1 : 0}|${ao ? 1 : 0}|${bloom ? 1 : 0}|${bloomStrength.toFixed(3)}|${isOnTrack ? 1 : 0}|${volumetric ? 1 : 0}`;
@@ -907,6 +907,14 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           aw.bumpMap?.dispose();
           aw.foamMat?.dispose();
         }
+        const extraTex = worldGroup.userData.extraTextures as THREE.Texture[] | undefined;
+        if (extraTex) {
+          for (const t of extraTex) t.dispose();
+        }
+        const extraMats = worldGroup.userData.extraMaterials as THREE.Material[] | undefined;
+        if (extraMats) {
+          for (const m of extraMats) m.dispose();
+        }
         // Detach and dispose V7 GLB vehicle rigs FIRST so cached template geometries
         // are NEVER disposed by the track worldGroup mesh traversal below!
         if (playerRig) {
@@ -1033,7 +1041,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       }
       minimapObstacles = track.obstacles.map((o) => ({ x: o.x, z: o.z }));
 
-      worldGroup = buildTrackEnvironment(track, spline, textures);
+      worldGroup = buildTrackEnvironment(track, spline, textures, { isMobile: perf.isMobile });
 
       // Dynamic racing-line & braking-zone ribbon on race tracks (toggled by settings.dynamicRacingLine)
       if (track.eventType === 'race') {
@@ -2577,6 +2585,18 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       }
 
       if (worldGroup) {
+        const skyDomeRef = worldGroup.userData.skyDome as THREE.Mesh | undefined;
+        if (skyDomeRef) {
+          skyDomeRef.position.x = camera.position.x;
+          skyDomeRef.position.z = camera.position.z;
+        }
+        const shaderUniforms = worldGroup.userData.shaderTimeUniforms as Array<{ value: number }> | undefined;
+        if (shaderUniforms) {
+          const tSec = performance.now() * 0.001;
+          for (let i = 0; i < shaderUniforms.length; i++) {
+            shaderUniforms[i].value = tSec;
+          }
+        }
         const turbines = worldGroup.userData.animatedTurbines as THREE.Group[] | undefined;
         if (turbines) {
           for (let i = 0; i < turbines.length; i++) {

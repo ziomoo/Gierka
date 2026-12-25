@@ -97,18 +97,18 @@ export function createProceduralTextures(renderer: THREE.WebGLRenderer): Procedu
   actx.fillStyle = cg;
   actx.fillRect(210, 0, 92, 512);
 
-  // Multi-scale mineral aggregate grain
-  for (let i = 0; i < 12000; i++) {
+  // Multi-scale subtle mineral aggregate grain (realistic smooth dark tarmac)
+  for (let i = 0; i < 9500; i++) {
     const x = randA() * 512;
     const y = randA() * 512;
-    const sz = randA() > 0.85 ? 3 : 2;
-    const v = 30 + Math.floor(randA() * 48);
-    actx.fillStyle = `rgb(${v},${v + 2},${v + 5})`;
+    const sz = randA() > 0.9 ? 2 : 1;
+    const v = 34 + Math.floor(randA() * 20);
+    actx.fillStyle = `rgb(${v},${v + 2},${v + 4})`;
     actx.fillRect(x, y, sz, sz);
   }
 
   // Tar-sealed transverse joints & hairline patches
-  actx.strokeStyle = 'rgba(12, 14, 18, 0.72)';
+  actx.strokeStyle = 'rgba(14, 16, 22, 0.58)';
   actx.lineWidth = 2;
   for (let s = 32; s < 512; s += 128) {
     actx.beginPath();
@@ -117,7 +117,7 @@ export function createProceduralTextures(renderer: THREE.WebGLRenderer): Procedu
     actx.stroke();
   }
   // Longitudinal repair seam
-  actx.strokeStyle = 'rgba(16, 18, 24, 0.55)';
+  actx.strokeStyle = 'rgba(18, 20, 26, 0.42)';
   actx.beginPath();
   actx.moveTo(148, 0);
   actx.lineTo(152, 512);
@@ -140,7 +140,7 @@ export function createProceduralTextures(renderer: THREE.WebGLRenderer): Procedu
     actx.fillRect(486 + randA() * 14, randA() * 512, 4, 14);
   }
 
-  // Asphalt Bump Map (linear grayscale)
+  // Asphalt Bump Map (smooth fine linear grayscale)
   const randAB = mulberry32(102);
   const asphaltBumpCanvas = document.createElement('canvas');
   asphaltBumpCanvas.width = 256;
@@ -148,12 +148,12 @@ export function createProceduralTextures(renderer: THREE.WebGLRenderer): Procedu
   const abctx = asphaltBumpCanvas.getContext('2d')!;
   abctx.fillStyle = '#808080';
   abctx.fillRect(0, 0, 256, 256);
-  for (let i = 0; i < 9500; i++) {
-    const v = 90 + Math.floor(randAB() * 90);
+  for (let i = 0; i < 7500; i++) {
+    const v = 114 + Math.floor(randAB() * 28);
     abctx.fillStyle = `rgb(${v},${v},${v})`;
-    abctx.fillRect(randAB() * 256, randAB() * 256, 2, 2);
+    abctx.fillRect(randAB() * 256, randAB() * 256, 1, 1);
   }
-  abctx.strokeStyle = '#383838';
+  abctx.strokeStyle = '#525252';
   abctx.lineWidth = 2;
   for (let s = 16; s < 256; s += 64) {
     abctx.beginPath();
