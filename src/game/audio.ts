@@ -213,6 +213,10 @@ export class RacingAudioEngine {
   private windFilter: BiquadFilterNode | null = null;
   private windGain: GainNode | null = null;
 
+  private rainSource: AudioBufferSourceNode | null = null;
+  private rainFilter: BiquadFilterNode | null = null;
+  private rainGain: GainNode | null = null;
+
   private muted = false;
   private masterVolume = 0.75;
   private musicVolume = 0.35;
@@ -468,6 +472,21 @@ export class RacingAudioEngine {
       this.windFilter.connect(this.windGain);
       this.windGain.connect(this.sfxGain);
       this.windSource.start();
+
+      // Dynamic rain ambience (filtered pink noise scaling smoothly with weather)
+      this.rainSource = this.ctx.createBufferSource();
+      this.rainSource.buffer = this.pinkNoiseBuf;
+      this.rainSource.loop = true;
+      this.rainFilter = this.ctx.createBiquadFilter();
+      this.rainFilter.type = 'bandpass';
+      this.rainFilter.frequency.value = 1850;
+      this.rainFilter.Q.value = 0.55;
+      this.rainGain = this.ctx.createGain();
+      this.rainGain.gain.value = 0;
+      this.rainSource.connect(this.rainFilter);
+      this.rainFilter.connect(this.rainGain);
+      this.rainGain.connect(this.sfxGain);
+      this.rainSource.start();
 
       this.applyVoiceProfile();
       this.started = true;
@@ -771,6 +790,13 @@ export class RacingAudioEngine {
     }
   }
 
+  setRainIntensity(intensity: number) {
+    if (!this.ctx || !this.rainGain) return;
+    const clamped = this.muted ? 0 : Math.max(0, Math.min(1, intensity));
+    this.rainGain.gain.setTargetAtTime(clamped * 0.22, this.ctx.currentTime, 0.12);
+    this.rainFilter?.frequency.setTargetAtTime(1400 + clamped * 1100, this.ctx.currentTime, 0.15);
+  }
+
   dispose() {
     try {
       this.engineSub?.stop();
@@ -782,6 +808,7 @@ export class RacingAudioEngine {
       this.intakeSource?.stop();
       this.tireNoiseNode?.stop();
       this.windSource?.stop();
+      this.rainSource?.stop();
       this.musicOsc1?.stop();
       this.musicOsc2?.stop();
       this.ctx?.close();

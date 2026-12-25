@@ -54,6 +54,7 @@ export const DEFAULT_GAME_SETTINGS: GameSettings = {
   sfxVolume: 0.85,
   steeringSensitivity: 1.0,
   cameraSensitivity: 1.0,
+  cameraMotionIntensity: 1.0,
   graphicsQuality: 'high',
   touchButtonScale: 1.0,
   touchOpacity: 0.88,
@@ -69,6 +70,8 @@ export const DEFAULT_GAME_SETTINGS: GameSettings = {
   bloomEnabled: true,
   bloomStrength: DEFAULT_BLOOM_STRENGTH,
   volumetricLightEnabled: true,
+  weatherEnabled: true,
+  weatherMode: 'auto',
   keyBindings: { ...DEFAULT_KEY_BINDINGS },
 };
 
@@ -121,6 +124,16 @@ export function normalizeSettings(input?: Partial<GameSettings> | null): GameSet
       ? s.touchSteerStyle
       : DEFAULT_GAME_SETTINGS.touchSteerStyle;
 
+  const weatherMode =
+    s.weatherMode === 'auto' ||
+    s.weatherMode === 'clear' ||
+    s.weatherMode === 'rain' ||
+    s.weatherMode === 'fog' ||
+    s.weatherMode === 'sunset' ||
+    s.weatherMode === 'night'
+      ? s.weatherMode
+      : 'auto';
+
   const mergedBindings = { ...DEFAULT_KEY_BINDINGS };
   if (s.keyBindings && typeof s.keyBindings === 'object') {
     for (const action of REBIND_ACTION_ORDER) {
@@ -137,6 +150,7 @@ export function normalizeSettings(input?: Partial<GameSettings> | null): GameSet
     sfxVolume: clamp(s.sfxVolume, 0, 1, DEFAULT_GAME_SETTINGS.sfxVolume),
     steeringSensitivity: clamp(s.steeringSensitivity, 0.5, 1.8, DEFAULT_GAME_SETTINGS.steeringSensitivity),
     cameraSensitivity: clamp(s.cameraSensitivity, 0.5, 1.8, DEFAULT_GAME_SETTINGS.cameraSensitivity),
+    cameraMotionIntensity: clamp(s.cameraMotionIntensity, 0, 1.5, DEFAULT_GAME_SETTINGS.cameraMotionIntensity ?? 1.0),
     graphicsQuality: quality,
     touchButtonScale: clamp(s.touchButtonScale, 0.75, 1.35, DEFAULT_GAME_SETTINGS.touchButtonScale),
     touchOpacity: clamp(s.touchOpacity, 0.4, 1.0, DEFAULT_GAME_SETTINGS.touchOpacity),
@@ -182,6 +196,8 @@ export function normalizeSettings(input?: Partial<GameSettings> | null): GameSet
       typeof s.volumetricLightEnabled === 'boolean'
         ? s.volumetricLightEnabled
         : DEFAULT_GAME_SETTINGS.volumetricLightEnabled,
+    weatherEnabled: typeof s.weatherEnabled === 'boolean' ? s.weatherEnabled : true,
+    weatherMode,
     keyBindings: mergedBindings,
   };
 }

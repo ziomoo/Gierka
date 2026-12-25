@@ -1248,9 +1248,9 @@ export function buildGarageScene(options: GarageSceneOptions): GarageSceneBundle
 
   // Subtle bay PointLights on desktop GPU only (skipped on mobile & software GL)
   if (extraLights && !isMobile && !isSoftwareGl) {
-    const liftLight = new THREE.PointLight(0xffedd5, 9.5, 14, 1.5);
+    const liftLight = new THREE.PointLight(0xffedd5, 4.6, 14, 1.7);
     liftLight.position.set(liftSlot.x, 4.9, liftSlot.z + 0.6);
-    const pitLight = new THREE.PointLight(0xe0f2fe, 8.5, 14, 1.5);
+    const pitLight = new THREE.PointLight(0xe0f2fe, 4.2, 14, 1.7);
     pitLight.position.set(pitSlot.x, 4.8, pitSlot.z + 0.6);
     group.add(liftLight, pitLight);
   }

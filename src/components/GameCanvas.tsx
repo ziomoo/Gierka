@@ -8,6 +8,7 @@ import { SSAOPass } from 'three/addons/postprocessing/SSAOPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { RacingAudioEngine } from '../game/audio';
 import { AI_RIVAL_NAMES, CAR_CATALOG, TRACK_CATALOG } from '../game/catalog';
+import { buildDetailedCockpit } from '../game/cockpit3d';
 import { GamepadBrand, GamepadManager } from '../game/gamepad';
 import {
   buildGarageScene,
@@ -74,6 +75,14 @@ import {
   TrackGhostRun,
   TrackId,
 } from '../game/types';
+import {
+  getReplayDurationSec,
+  pushReplayFrame,
+  ReplayCameraMode,
+  ReplayFrame,
+  sampleReplayFrame,
+} from '../game/replay';
+import { getWeatherAtmosphere, WeatherAtmosphere } from '../game/weather';
 
 export interface MultiplayerSessionConfig {
   active: boolean;
@@ -113,6 +122,11 @@ interface GameCanvasProps {
   recoverTriggerNonce: number;
   resetDrillNonce: number;
   skipIntroNonce?: number;
+  photoMode?: boolean;
+  replayActive?: boolean;
+  replayCameraMode?: ReplayCameraMode;
+  ghostVisible?: boolean;
+  onReplayReady?: (durationSec: number) => void;
   touchInputRef?: React.MutableRefObject<TouchControlState>;
   multiplayerSession?: MultiplayerSessionConfig;
   onTelemetry: (t: LiveTelemetry) => void;
@@ -193,6 +207,11 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
   recoverTriggerNonce,
   resetDrillNonce,
   skipIntroNonce = 0,
+  photoMode = false,
+  replayActive = false,
+  replayCameraMode = 'chase',
+  ghostVisible = true,
+  onReplayReady,
   touchInputRef,
   multiplayerSession,
   onTelemetry,
@@ -236,6 +255,11 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
   const recoverTriggerNonceRef = useRef(recoverTriggerNonce);
   const resetDrillNonceRef = useRef(resetDrillNonce);
   const skipIntroNonceRef = useRef(skipIntroNonce);
+  const photoModeRef = useRef(photoMode);
+  const replayActiveRef = useRef(replayActive);
+  const replayCamModeRef = useRef(replayCameraMode);
+  const ghostVisibleRef = useRef(ghostVisible);
+  const onReplayReadyRef = useRef(onReplayReady);
   const touchControlsRef = useRef(touchInputRef);
   const mpSessionRef = useRef(multiplayerSession);
 
@@ -268,6 +292,11 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
   recoverTriggerNonceRef.current = recoverTriggerNonce;
   resetDrillNonceRef.current = resetDrillNonce;
   skipIntroNonceRef.current = skipIntroNonce;
+  photoModeRef.current = photoMode;
+  replayActiveRef.current = replayActive;
+  replayCamModeRef.current = replayCameraMode;
+  ghostVisibleRef.current = ghostVisible;
+  onReplayReadyRef.current = onReplayReady;
   touchControlsRef.current = touchInputRef;
   mpSessionRef.current = multiplayerSession;
 
@@ -520,38 +549,21 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     }));
     let debrisCursor = 0;
 
-    // Cockpit 1st-person dash & wheel
-    const cockpitGroup = new THREE.Group();
-    const dashMat = new THREE.MeshStandardMaterial({ color: 0x15171c, roughness: 0.8 });
-    const wheelRimMat = new THREE.MeshStandardMaterial({ color: 0x1f242c, roughness: 0.65 });
-    const wheelCenterMat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.4 });
-    const dashTop = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.18, 0.45), dashMat);
-    dashTop.position.set(0, -0.38, -0.62);
-    cockpitGroup.add(dashTop);
-
-    const steeringWheel = new THREE.Group();
-    steeringWheel.position.set(0, -0.25, -0.46);
-    steeringWheel.rotation.x = 0.25;
-    const swTorus = new THREE.Mesh(new THREE.TorusGeometry(0.145, 0.018, 8, 22), wheelRimMat);
-    const swSpokeH = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.025, 0.018), wheelRimMat);
-    const swSpokeV = new THREE.Mesh(new THREE.BoxGeometry(0.025, 0.13, 0.018), wheelRimMat);
-    swSpokeV.position.y = -0.065;
-    const swMarker = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.032, 0.026), wheelCenterMat);
-    swMarker.position.y = 0.145;
-    steeringWheel.add(swTorus, swSpokeH, swSpokeV, swMarker);
-    cockpitGroup.add(steeringWheel);
-
-    const pillarGeo = new THREE.BoxGeometry(0.045, 0.7, 0.05);
-    const pillarL = new THREE.Mesh(pillarGeo, dashMat);
-    pillarL.position.set(-0.56, 0.04, -0.56);
-    pillarL.rotation.z = -0.24;
-    const pillarR = new THREE.Mesh(pillarGeo, dashMat);
-    pillarR.position.set(0.56, 0.04, -0.56);
-    pillarR.rotation.z = 0.24;
-    cockpitGroup.add(pillarL, pillarR);
+    // Detailed 3D cockpit with live digital cluster, steering wheel, vents, A-pillars & mirrors
+    const cockpitBundle = buildDetailedCockpit();
+    const cockpitGroup = cockpitBundle.group;
     cockpitGroup.visible = false;
     camera.add(cockpitGroup);
     scene.add(camera);
+    let camLongAccelSmooth = 0;
+    let camLatAccelSmooth = 0;
+    let camPrevFwdSpeed = 0;
+    let camPrevHeading = 0;
+    let prevCamMode: CameraMode | null = null;
+    const baseCameraFov = 60;
+    let cockpitBrakingFlag = false;
+    let cockpitHandbrakeFlag = false;
+    let cockpitThrottleVal = 0;
 
     // Runtime state
     let worldGroup: THREE.Group | null = null;
@@ -576,6 +588,50 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     let rivalsSim: AiRivalSim[] = [];
 
     let elapsedRaceSec = 0;
+    let activeWeatherAtmo: WeatherAtmosphere | null = null;
+    let activeWeatherKey = '';
+    let baseTrackBgColor = new THREE.Color(0x000000);
+    let baseTrackFogColor = new THREE.Color(0x000000);
+    let baseTrackFogNear = 130;
+    let baseTrackFogFar = 490;
+    let baseTrackHemiSky = new THREE.Color(0xffffff);
+    let baseTrackHemiGround = new THREE.Color(0x444444);
+    let baseTrackHemiInt = 0.8;
+    let baseTrackKeyColor = new THREE.Color(0xffffff);
+    let baseTrackKeyInt = 1.9;
+    let baseTrackRimColor = new THREE.Color(0xffffff);
+    let baseTrackRimInt = 0.6;
+    const RAIN_STREAK_COUNT = 820;
+    const rainPositions = new Float32Array(RAIN_STREAK_COUNT * 2 * 3);
+    const rainSpeeds = new Float32Array(RAIN_STREAK_COUNT);
+    const rainBoxHalf = 34;
+    const rainBoxHeight = 26;
+    for (let i = 0; i < RAIN_STREAK_COUNT; i++) {
+      const rx = (Math.random() * 2 - 1) * rainBoxHalf;
+      const ry = Math.random() * rainBoxHeight;
+      const rz = (Math.random() * 2 - 1) * rainBoxHalf;
+      const len = 0.95 + Math.random() * 0.65;
+      const idx = i * 6;
+      rainPositions[idx] = rx;
+      rainPositions[idx + 1] = ry;
+      rainPositions[idx + 2] = rz;
+      rainPositions[idx + 3] = rx - 0.14;
+      rainPositions[idx + 4] = ry - len;
+      rainPositions[idx + 5] = rz + 0.12;
+      rainSpeeds[i] = 28 + Math.random() * 14;
+    }
+    const rainGeo = new THREE.BufferGeometry();
+    rainGeo.setAttribute('position', new THREE.BufferAttribute(rainPositions, 3));
+    const rainMat = new THREE.LineBasicMaterial({
+      color: 0xcbd5e1,
+      transparent: true,
+      opacity: 0.42,
+      depthWrite: false,
+    });
+    const rainLines = new THREE.LineSegments(rainGeo, rainMat);
+    rainLines.visible = false;
+    rainLines.frustumCulled = false;
+    scene.add(rainLines);
     let introCutsceneSec = 0;
     let introCutsceneTotalSec = 4.4;
     let countdownSec = 3.0;
@@ -586,6 +642,14 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     let activeResetDrillNonce = resetDrillNonce;
     let activeSkipIntroNonce = skipIntroNonce;
     let runReported = false;
+    let playerDamageLevel = 0;
+    let damageSmokeAccum = 0;
+    const replayFrames: ReplayFrame[] = [];
+    let replaySampleAccum = 0;
+    let replayPlayTimeSec = 0;
+    let replayTracksideBucket = -1;
+    let replayTracksidePos = new THREE.Vector3();
+    let wasPhotoMode = false;
     let drillReportedDone = false;
     let lastDrillState: DriftDrillState | null = null;
     let currentRatingInfo: RatingPayoutInfo | null = null;
@@ -869,15 +933,15 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         }
       }
 
-      scene.background = new THREE.Color('#131922');
-      scene.fog = new THREE.Fog('#131922', 20, 44);
-      keyLight.color.setHex(0xfff5e4);
-      keyLight.intensity = 2.05;
+      scene.background = new THREE.Color('#11161f');
+      scene.fog = new THREE.Fog('#11161f', 20, 44);
+      keyLight.color.setHex(0xfff4e0);
+      keyLight.intensity = 1.25;
       rimLight.color.setHex(0x93c5fd);
-      rimLight.intensity = 1.05;
+      rimLight.intensity = 0.62;
       hemiLight.color.setHex(0xdbeafe);
-      hemiLight.groundColor.setHex(0x3a3f4a);
-      hemiLight.intensity = perf.isMobile || isSoftwareGl ? 1.38 : 1.12;
+      hemiLight.groundColor.setHex(0x2a2f3a);
+      hemiLight.intensity = perf.isMobile || isSoftwareGl ? 0.78 : 0.62;
     };
 
     const disposeWorldGroup = () => {
@@ -1057,6 +1121,27 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         scene.fog.near *= perf.fogScale;
         scene.fog.far *= perf.fogScale;
       }
+      // Snapshot track's native atmosphere so weather toggles can apply & revert cleanly
+      baseTrackBgColor.copy(scene.background as THREE.Color);
+      if (scene.fog instanceof THREE.Fog) {
+        baseTrackFogColor.copy(scene.fog.color);
+        baseTrackFogNear = scene.fog.near;
+        baseTrackFogFar = scene.fog.far;
+      }
+      baseTrackHemiSky.copy(hemiLight.color);
+      baseTrackHemiGround.copy(hemiLight.groundColor);
+      baseTrackHemiInt = hemiLight.intensity;
+      baseTrackKeyColor.copy(keyLight.color);
+      baseTrackKeyInt = keyLight.intensity;
+      baseTrackRimColor.copy(rimLight.color);
+      baseTrackRimInt = rimLight.intensity;
+      activeWeatherKey = '';
+      activeWeatherAtmo = getWeatherAtmosphere(
+        track,
+        prog.settings.weatherMode,
+        prog.settings.weatherEnabled,
+        perf.fogScale,
+      );
 
       // Atmospheric volumetric light shafts tinted to track mood (skipped on mobile)
       if (perf.volumetricEnabled) {
@@ -1377,6 +1462,14 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       countdownSec = curMode === 'drift_tutorial' ? 0 : 3.0;
       lastBeepSecond = 4;
       runReported = false;
+      playerDamageLevel = 0;
+      damageSmokeAccum = 0;
+      replayFrames.length = 0;
+      replaySampleAccum = 0;
+      replayPlayTimeSec = 0;
+      replayTracksideBucket = -1;
+      prevCamMode = null;
+      onReplayReadyRef.current?.(0);
       drillReportedDone = false;
       lastDrillState = null;
       clearInputs();
@@ -1448,7 +1541,9 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
 
     const onOrbitPointerDown = (e: PointerEvent) => {
       const s = screenRef.current;
-      if (s !== 'hub' && !(s === 'title' && isGarageOpenRef.current)) return;
+      const canOrbit =
+        s === 'hub' || (s === 'title' && isGarageOpenRef.current) || (s === 'playing' && photoModeRef.current);
+      if (!canOrbit) return;
       if (e.button !== 0 && e.pointerType === 'mouse') return;
       isDraggingOrbit = true;
       dragLastX = e.clientX;
@@ -1476,10 +1571,16 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     };
     const onOrbitWheel = (e: WheelEvent) => {
       const s = screenRef.current;
-      if (s !== 'hub' && !isGarageOpenRef.current) return;
+      const canZoom = s === 'hub' || isGarageOpenRef.current || (s === 'playing' && photoModeRef.current);
+      if (!canZoom) return;
       e.preventDefault();
       orbitTargetDist += e.deltaY * 0.0075;
-      clampOrbit();
+      if (photoModeRef.current) {
+        orbitTargetPitch = Math.max(0.05, Math.min(1.15, orbitTargetPitch));
+        orbitTargetDist = Math.max(3.2, Math.min(18.0, orbitTargetDist));
+      } else {
+        clampOrbit();
+      }
       lastOrbitInteractSec = performance.now() * 0.001;
     };
     renderer.domElement.addEventListener('pointerdown', onOrbitPointerDown);
@@ -1669,6 +1770,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       if (curScreen === 'title' || curScreen === 'hub') {
         if (worldGroup) worldGroup.visible = false;
         cockpitGroup.visible = false;
+        rainLines.visible = false;
+        audio.setRainIntensity(0);
         const garageOpen = isGarageOpenRef.current;
         const viewKey: 'title' | 'hub' | 'garage' = garageOpen ? 'garage' : curScreen;
         const displayCarId = (garageOpen && garagePreviewCarIdRef.current) ? garagePreviewCarIdRef.current : carIdRef.current;
@@ -1762,13 +1865,18 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           camera.lookAt(0, 0.78, -0.8);
         }
 
-        // Dynamic showroom fill light follows camera gently so every car angle is brightly lit without floor glare
-        showroomFillLight.intensity = viewKey === 'garage' ? 3.8 : 2.8;
-        showroomFillLight.position.set(camX * 0.9, camY + 2.4, camZ * 0.9);
+        // Balanced showroom fill light follows camera gently without washing out bright paint colors
+        showroomFillLight.intensity = viewKey === 'garage' ? 1.15 : 0.85;
+        showroomFillLight.position.set(camX * 0.9, camY + 2.2, camZ * 0.9);
+        if (Math.abs(camera.fov - baseCameraFov) > 0.05) {
+          camera.fov = baseCameraFov;
+          camera.updateProjectionMatrix();
+        }
 
         garageBundle?.update(dt, volumetricTime);
 
         if (showcaseCarRig) {
+          showcaseCarRig.setHeadlights(0.45);
           showcaseCarRig.updateWheels(dt, 0, Math.sin(volumetricTime * 0.55) * 0.08);
         }
         keyLight.position.set(10, 18, 12);
@@ -1802,7 +1910,9 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           }
         }
 
-        if (curScreen === 'playing') {
+        const isPhotoActive = curScreen === 'playing' && photoModeRef.current;
+        const isReplayActive = replayActiveRef.current && replayFrames.length >= 2;
+        if (curScreen === 'playing' && !isPhotoActive && !isReplayActive) {
           const introStep = document.hidden ? 0 : Math.min(rawDt, 0.12);
 
           if (introCutsceneSec > 0) {
@@ -1825,6 +1935,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             recoverQueued = false;
             const applyPen = curMode !== 'training' && curMode !== 'drift_tutorial';
             recoverVehicleToTrack(playerSim, stats, track, currentSpline, applyPen);
+            playerDamageLevel = 0;
+            playerRig.setDamage(0);
             audio.playOneShot('recover');
           }
 
@@ -1882,6 +1994,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             inputs.shiftUpPressed = false;
             inputs.shiftDownPressed = false;
 
+            const curRainWet = activeWeatherAtmo?.rainWetness ?? 0;
             const stepRes = stepVehiclePhysics(
               playerSim,
               stats,
@@ -1893,11 +2006,16 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
               FIXED_PHYSICS_DT,
               elapsedRaceSec,
               countdownActive,
+              curRainWet,
             );
 
             for (const ev of stepRes.events) {
               if (ev === 'shift' || ev === 'crash' || ev === 'przekladka' || ev === 'bank' || ev === 'nitro' || ev === 'fall') {
                 audio.playOneShot(ev);
+              }
+              if (ev === 'crash') {
+                playerDamageLevel = Math.min(1, playerDamageLevel + 0.18);
+                playerRig.setDamage(playerDamageLevel);
               }
               if (gp.connected) {
                 if (ev === 'crash' || ev === 'fall') {
@@ -1938,6 +2056,10 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
               }
             }
 
+            const aiOtherCars: Array<{ id?: string; x: number; z: number; speedMs?: number }> = [
+              { x: playerSim.x, z: playerSim.z, speedMs: Math.hypot(playerSim.vx, playerSim.vz) },
+              ...rivalsSim.map((rv) => ({ id: rv.id, x: rv.x, z: rv.z, speedMs: rv.speedMs })),
+            ];
             for (let i = 0; i < rivalsSim.length; i++) {
               stepAiRival(
                 rivalsSim[i],
@@ -1947,6 +2069,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
                 FIXED_PHYSICS_DT,
                 elapsedRaceSec,
                 countdownActive,
+                activeWeatherAtmo?.rainWetness ?? 0,
+                aiOtherCars,
               );
             }
 
@@ -1961,6 +2085,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
                   r.x += dx;
                   r.z += dz;
                   r.speedMs = Math.max(0, r.speedMs * 0.94);
+                  playerDamageLevel = Math.min(1, playerDamageLevel + 0.12);
+                  playerRig?.setDamage(playerDamageLevel);
                 });
               }
             }
@@ -2009,7 +2135,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
               trainingPrevSectorIdx = curSectorGlobal;
             }
             if (ghostRig && activeSavedGhost) {
-              const gPose = sampleGhostRun(activeSavedGhost, elapsedRaceSec);
+              const gPose = ghostVisibleRef.current !== false ? sampleGhostRun(activeSavedGhost, elapsedRaceSec) : null;
               if (gPose) {
                 ghostRig.root.visible = true;
                 ghostRig.root.position.set(gPose.x, gPose.y, gPose.z);
@@ -2061,6 +2187,9 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
 
           // Drive V7 GLB wheels via createWheelController (dt, signed m/s, steer rad)
           playerRig.updateWheels(dt, fwdSpeed, playerSim.wheelSteerAngle);
+          cockpitBrakingFlag = inputs.brake > 0.1;
+          cockpitHandbrakeFlag = inputs.handbrake;
+          cockpitThrottleVal = inputs.throttle;
           playerRig.setBraking(inputs.brake > 0 || inputs.handbrake);
           for (const fl of playerRig.nitroFlames) {
             fl.visible = playerSim.nitroActive;
@@ -2335,23 +2464,292 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             playerSim.turboBoostBar,
           );
 
+          // Record lightweight replay highlight frame at 20Hz during active driving
+          if (!countdownActive && !playerSim.finished && !playerSim.eliminated) {
+            replaySampleAccum += dt;
+            if (replaySampleAccum >= 0.05) {
+              replaySampleAccum = 0;
+              pushReplayFrame(replayFrames, {
+                t: elapsedRaceSec,
+                x: playerSim.x,
+                y: playerSim.y,
+                z: playerSim.z,
+                h: playerSim.heading,
+                p: playerRig.root.rotation.z,
+                r: playerRig.bodyGroup.rotation.x,
+                steer: playerSim.wheelSteerAngle,
+                speedMs: Math.hypot(playerSim.vx, playerSim.vz),
+                braking: cockpitBrakingFlag,
+              });
+            }
+          }
+
+          // Subtle front-hood smoke when car has heavy visual damage
+          if (playerDamageLevel >= 0.4 && currentGraphicsQuality !== 'low' && !perf.isMobile && !playerSim.fallingOff) {
+            damageSmokeAccum += dt;
+            if (damageSmokeAccum >= 0.09) {
+              damageSmokeAccum = 0;
+              const p = smokePool[smokeCursor];
+              const idx = smokeCursor;
+              smokeCursor = (smokeCursor + 1) % perf.smokePoolActive;
+              p.active = true;
+              p.x = playerSim.x + Math.cos(playerSim.heading) * 1.45 + (Math.random() - 0.5) * 0.35;
+              p.y = playerSim.y + 0.72;
+              p.z = playerSim.z + Math.sin(playerSim.heading) * 1.45 + (Math.random() - 0.5) * 0.35;
+              p.vx = (Math.random() - 0.5) * 0.7;
+              p.vy = 1.6 + Math.random() * 0.9;
+              p.vz = (Math.random() - 0.5) * 0.7;
+              p.age = 0;
+              p.maxAge = 0.75;
+              p.scale = 0.36 + playerDamageLevel * 0.25;
+              smokeTintColor.setHex(playerDamageLevel >= 0.75 ? 0x334155 : 0x94a3b8);
+              smokeMesh.setColorAt(idx, smokeTintColor);
+              if (smokeMesh.instanceColor) smokeMesh.instanceColor.needsUpdate = true;
+            }
+          }
+
           if ((playerSim.finished || playerSim.eliminated) && !runReported) {
+            onReplayReadyRef.current?.(getReplayDurationSec(replayFrames));
             finalizeAndReportRun(playerSim);
           }
         } else {
           audio.updateContinuous(stats.idleRpm, stats.redlineRpm, 0, 0, 0, true);
         }
 
-        // Camera Rig with user camera sensitivity
+        // Camera Rig with user camera sensitivity & G-force dynamics
         const camMode = cameraModeRef.current;
         const camSens = progNow.settings.cameraSensitivity;
+        const motionScale = Math.max(0, Math.min(1.5, progNow.settings.cameraMotionIntensity ?? 1.0));
         const fwdX = Math.cos(playerSim.heading);
         const fwdZ = Math.sin(playerSim.heading);
-        const carHeight = CAR_CATALOG[cId].dimensions.height;
+        const rightX = -fwdZ;
+        const rightZ = fwdX;
+        const carDim = CAR_CATALOG[cId].dimensions;
+        const carHeight = carDim.height;
+        const carLength = carDim.length;
+        const fwdSpeedNowCam = playerSim.vx * fwdX + playerSim.vz * fwdZ;
+        const speedKmhCam = Math.hypot(playerSim.vx, playerSim.vz) * 3.6;
+        const dtSafe = Math.max(0.008, Math.min(0.05, dt));
+        const rawLongAccel = Math.max(-24, Math.min(20, (fwdSpeedNowCam - camPrevFwdSpeed) / dtSafe));
+        let headingDelta = playerSim.heading - camPrevHeading;
+        while (headingDelta > Math.PI) headingDelta -= Math.PI * 2;
+        while (headingDelta < -Math.PI) headingDelta += Math.PI * 2;
+        const rawLatAccel = Math.max(-18, Math.min(18, (headingDelta / dtSafe) * Math.max(0, fwdSpeedNowCam)));
+        camPrevFwdSpeed = fwdSpeedNowCam;
+        camPrevHeading = playerSim.heading;
+        const gLerp = 1 - Math.exp(-8 * dtSafe);
+        camLongAccelSmooth += (rawLongAccel - camLongAccelSmooth) * gLerp;
+        camLatAccelSmooth += (rawLatAccel - camLatAccelSmooth) * gLerp;
+
+        // Live weather atmosphere, wet asphalt sheen, rain streaks & rain sound
+        const wModeNow = progNow.settings.weatherMode ?? 'auto';
+        const wFxNow = progNow.settings.weatherEnabled !== false;
+        const nextWeatherKey = `${track.id}|${wModeNow}|${wFxNow ? 1 : 0}|${currentGraphicsQuality}`;
+        if (nextWeatherKey !== activeWeatherKey && worldGroup) {
+          activeWeatherKey = nextWeatherKey;
+          const atmo = getWeatherAtmosphere(track, wModeNow, wFxNow, perf.fogScale);
+          activeWeatherAtmo = atmo;
+          const skyMatU = worldGroup.userData.skyMat as THREE.ShaderMaterial | undefined;
+          const baseSky = worldGroup.userData.baseSkyUniforms as
+            | {
+                zenith: THREE.Color;
+                mid: THREE.Color;
+                horizon: THREE.Color;
+                ground: THREE.Color;
+                sun: THREE.Color;
+                cloudLit: THREE.Color;
+                cloudShade: THREE.Color;
+                cloudDensity: number;
+                cloudSpeed: number;
+                starIntensity: number;
+                cityGlow: number;
+                sunHalo: number;
+              }
+            | undefined;
+          const roadMat = worldGroup.userData.roadMat as THREE.MeshStandardMaterial | undefined;
+          const baseRoadRough = (worldGroup.userData.baseRoadRoughness as number | undefined) ?? 0.78;
+          const baseRoadMetal = (worldGroup.userData.baseRoadMetalness as number | undefined) ?? 0.09;
+          const puddleMat = worldGroup.userData.wetPuddleMat as THREE.MeshStandardMaterial | undefined;
+
+          if (atmo.overrideAtmosphere) {
+            (scene.background as THREE.Color).setHex(atmo.bgColor);
+            if (scene.fog instanceof THREE.Fog) {
+              scene.fog.color.setHex(atmo.fogColor);
+              scene.fog.near = atmo.fogNear;
+              scene.fog.far = atmo.fogFar;
+            }
+            hemiLight.color.setHex(atmo.hemiSky);
+            hemiLight.groundColor.setHex(atmo.hemiGround);
+            hemiLight.intensity = atmo.hemiIntensity;
+            keyLight.color.setHex(atmo.keyColor);
+            keyLight.intensity = atmo.keyIntensity;
+            rimLight.color.setHex(atmo.rimColor);
+            rimLight.intensity = atmo.rimIntensity;
+            if (skyMatU) {
+              skyMatU.uniforms.uZenithColor.value.setHex(atmo.skyZenith);
+              skyMatU.uniforms.uMidColor.value.setHex(atmo.skyMid);
+              skyMatU.uniforms.uHorizonColor.value.setHex(atmo.skyHorizon);
+              skyMatU.uniforms.uGroundColor.value.setHex(atmo.skyGround);
+              skyMatU.uniforms.uSunColor.value.setHex(atmo.skySun);
+              skyMatU.uniforms.uCloudLitColor.value.setHex(atmo.cloudLit);
+              skyMatU.uniforms.uCloudShadeColor.value.setHex(atmo.cloudShade);
+              skyMatU.uniforms.uCloudDensity.value = atmo.cloudDensity;
+              skyMatU.uniforms.uCloudSpeed.value = atmo.cloudSpeed;
+              skyMatU.uniforms.uStarIntensity.value = atmo.starIntensity;
+              skyMatU.uniforms.uSunHaloStrength.value = atmo.sunHaloStrength;
+            }
+          } else {
+            (scene.background as THREE.Color).copy(baseTrackBgColor);
+            if (scene.fog instanceof THREE.Fog) {
+              scene.fog.color.copy(baseTrackFogColor);
+              scene.fog.near = baseTrackFogNear;
+              scene.fog.far = baseTrackFogFar;
+            }
+            hemiLight.color.copy(baseTrackHemiSky);
+            hemiLight.groundColor.copy(baseTrackHemiGround);
+            hemiLight.intensity = baseTrackHemiInt;
+            keyLight.color.copy(baseTrackKeyColor);
+            keyLight.intensity = baseTrackKeyInt;
+            rimLight.color.copy(baseTrackRimColor);
+            rimLight.intensity = baseTrackRimInt;
+            if (skyMatU && baseSky) {
+              skyMatU.uniforms.uZenithColor.value.copy(baseSky.zenith);
+              skyMatU.uniforms.uMidColor.value.copy(baseSky.mid);
+              skyMatU.uniforms.uHorizonColor.value.copy(baseSky.horizon);
+              skyMatU.uniforms.uGroundColor.value.copy(baseSky.ground);
+              skyMatU.uniforms.uSunColor.value.copy(baseSky.sun);
+              skyMatU.uniforms.uCloudLitColor.value.copy(baseSky.cloudLit);
+              skyMatU.uniforms.uCloudShadeColor.value.copy(baseSky.cloudShade);
+              skyMatU.uniforms.uCloudDensity.value = baseSky.cloudDensity;
+              skyMatU.uniforms.uCloudSpeed.value = baseSky.cloudSpeed;
+              skyMatU.uniforms.uStarIntensity.value = baseSky.starIntensity;
+              skyMatU.uniforms.uCityGlowIntensity.value = baseSky.cityGlow;
+              skyMatU.uniforms.uSunHaloStrength.value = baseSky.sunHalo;
+            }
+          }
+          if (roadMat) {
+            roadMat.roughness = atmo.rainWetness > 0.05 ? atmo.wetRoadRoughness : baseRoadRough;
+            roadMat.metalness = atmo.rainWetness > 0.05 ? atmo.wetRoadMetalness : baseRoadMetal;
+            roadMat.needsUpdate = true;
+          }
+          if (puddleMat) {
+            puddleMat.opacity = atmo.puddleOpacity;
+          }
+        }
+
+        const isRainFXActive =
+          Boolean(activeWeatherAtmo && activeWeatherAtmo.rainIntensity > 0.05) &&
+          wFxNow &&
+          currentGraphicsQuality !== 'low';
+        rainLines.visible = isRainFXActive;
+        audio.setRainIntensity(activeWeatherAtmo?.rainIntensity ?? 0);
+        if (isRainFXActive) {
+          const rAttr = rainGeo.getAttribute('position') as THREE.BufferAttribute;
+          const rArr = rAttr.array as Float32Array;
+          const streakActive = currentGraphicsQuality === 'high' ? RAIN_STREAK_COUNT : 520;
+          rainGeo.setDrawRange(0, streakActive * 2);
+          rainLines.position.set(playerSim.x, playerSim.y - 2, playerSim.z);
+          for (let i = 0; i < streakActive; i++) {
+            const idx = i * 6;
+            const fall = rainSpeeds[i] * dtSafe;
+            rArr[idx + 1] -= fall;
+            rArr[idx + 4] -= fall;
+            if (rArr[idx + 4] < 0) {
+              const rx = (Math.random() * 2 - 1) * rainBoxHalf;
+              const ry = rainBoxHeight - Math.random() * 4;
+              const rz = (Math.random() * 2 - 1) * rainBoxHalf;
+              const len = 0.95 + Math.random() * 0.65;
+              rArr[idx] = rx;
+              rArr[idx + 1] = ry;
+              rArr[idx + 2] = rz;
+              rArr[idx + 3] = rx - 0.14;
+              rArr[idx + 4] = ry - len;
+              rArr[idx + 5] = rz + 0.12;
+            }
+          }
+          rAttr.needsUpdate = true;
+        }
+
+        // Track- & weather-appropriate headlights & mirror tint
+        const isNightTrack = activeWeatherAtmo ? activeWeatherAtmo.effective === 'night' : track.theme === 'katowice_night';
+        const hlIntensity = activeWeatherAtmo?.headlightIntensity ?? 0.3;
+        playerRig.setHeadlights(hlIntensity);
+        for (const rRig of rivalRigs) rRig.setHeadlights(hlIntensity);
 
         playerRig.setExteriorVisible(camMode !== 'first' || introCutsceneSec > 0);
 
-        if (introCutsceneSec > 0) {
+        let targetFov = baseCameraFov;
+        if (!isPhotoActive) wasPhotoMode = false;
+        if (isPhotoActive) {
+          if (!wasPhotoMode) {
+            wasPhotoMode = true;
+            orbitTargetYaw = playerSim.heading + Math.PI * 0.78;
+            orbitTargetPitch = 0.24;
+            orbitTargetDist = 7.4;
+            orbitYaw = orbitTargetYaw;
+            orbitPitch = orbitTargetPitch;
+            orbitDist = orbitTargetDist;
+          }
+          // Keyboard orbit support inside Photo Mode
+          if (keysDown.has('ArrowLeft') || keysDown.has('KeyA')) orbitTargetYaw -= dt * 1.4;
+          if (keysDown.has('ArrowRight') || keysDown.has('KeyD')) orbitTargetYaw += dt * 1.4;
+          if (keysDown.has('ArrowUp') || keysDown.has('KeyW')) orbitTargetPitch = Math.min(1.15, orbitTargetPitch + dt * 0.9);
+          if (keysDown.has('ArrowDown') || keysDown.has('KeyS')) orbitTargetPitch = Math.max(0.05, orbitTargetPitch - dt * 0.9);
+          const pd = 1 - Math.exp(-9 * dt);
+          orbitYaw += (orbitTargetYaw - orbitYaw) * pd;
+          orbitPitch += (orbitTargetPitch - orbitPitch) * pd;
+          orbitDist += (orbitTargetDist - orbitDist) * pd;
+          cockpitGroup.visible = false;
+          playerRig.setExteriorVisible(true);
+          const pr = Math.cos(orbitPitch) * orbitDist;
+          camera.position.set(
+            playerSim.x + Math.cos(orbitYaw) * pr,
+            playerSim.y + Math.max(0.65, Math.sin(orbitPitch) * orbitDist + 0.55),
+            playerSim.z + Math.sin(orbitYaw) * pr,
+          );
+          camera.lookAt(playerSim.x, playerSim.y + 0.78, playerSim.z);
+        } else if (isReplayActive) {
+          wasPhotoMode = false;
+          cockpitGroup.visible = false;
+          playerRig.setExteriorVisible(true);
+          replayPlayTimeSec += dt;
+          const rf = sampleReplayFrame(replayFrames, replayPlayTimeSec);
+          if (rf) {
+            playerRig.root.position.set(rf.x, rf.y, rf.z);
+            playerRig.root.rotation.y = -rf.h;
+            playerRig.root.rotation.z = rf.p;
+            playerRig.bodyGroup.rotation.x = rf.r;
+            playerRig.setBraking(rf.braking);
+            playerRig.updateWheels(dt, rf.speedMs, rf.steer);
+            const rFwdX = Math.cos(rf.h);
+            const rFwdZ = Math.sin(rf.h);
+            const rMode = replayCamModeRef.current;
+            if (rMode === 'orbit') {
+              const ang = replayPlayTimeSec * 0.55;
+              camera.position.set(rf.x + Math.cos(ang) * 7.8, rf.y + 2.6, rf.z + Math.sin(ang) * 7.8);
+              camera.lookAt(rf.x, rf.y + 0.85, rf.z);
+            } else if (rMode === 'trackside') {
+              const bucket = Math.floor(replayPlayTimeSec / 3.8);
+              if (bucket !== replayTracksideBucket) {
+                replayTracksideBucket = bucket;
+                const side = bucket % 2 === 0 ? 1 : -1;
+                replayTracksidePos.set(
+                  rf.x + rFwdX * 24 - rFwdZ * side * 12,
+                  rf.y + 3.4,
+                  rf.z + rFwdZ * 24 + rFwdX * side * 12,
+                );
+              }
+              camera.position.copy(replayTracksidePos);
+              camera.lookAt(rf.x, rf.y + 0.9, rf.z);
+            } else {
+              _vec3A.set(rf.x - rFwdX * 7.6, rf.y + 2.65, rf.z - rFwdZ * 7.6);
+              _vec3B.set(rf.x + rFwdX * 8, rf.y + 1.0, rf.z + rFwdZ * 8);
+              camera.position.lerp(_vec3A, 1 - Math.exp(-9 * dt));
+              camera.lookAt(_vec3B);
+            }
+          }
+        } else if (introCutsceneSec > 0) {
+          wasPhotoMode = false;
           // Aerial overhead sweep framing ALL vehicles lined up on the starting grid
           cockpitGroup.visible = false;
           const p = 1 - introCutsceneSec / Math.max(0.1, introCutsceneTotalSec);
@@ -2368,38 +2766,126 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           camTarget.lerp(_vec3B, 1 - Math.exp(-8 * dt));
         } else if (camMode === 'first') {
           cockpitGroup.visible = true;
-          steeringWheel.rotation.z = -playerSim.wheelSteerAngle * 2.2;
-          _vec3A.set(playerSim.x + fwdX * 0.2, playerSim.y + carHeight * 0.85, playerSim.z + fwdZ * 0.2);
-          _vec3B.set(playerSim.x + fwdX * 26, playerSim.y + carHeight * 0.72, playerSim.z + fwdZ * 26);
-          camPos.lerp(_vec3A, 1 - Math.exp(-26 * camSens * dt));
-          camTarget.lerp(_vec3B, 1 - Math.exp(-24 * camSens * dt));
+          const skyCol = activeWeatherAtmo?.mirrorSkyHex ?? new THREE.Color(track.skyColor).getHex();
+          const fogCol = activeWeatherAtmo?.mirrorFogHex ?? new THREE.Color(track.fogColor).getHex();
+          cockpitBundle.setMirrorTint(skyCol, fogCol);
+          cockpitBundle.update({
+            steerAngleRad: playerSim.wheelSteerAngle,
+            speedKmh: speedKmhCam,
+            rpm: playerSim.rpm,
+            redlineRpm: stats.redlineRpm,
+            gear: playerSim.gear,
+            braking: cockpitBrakingFlag,
+            handbrake: cockpitHandbrakeFlag,
+            nitroActive: playerSim.nitroActive,
+            throttle: cockpitThrottleVal,
+            turboBar: playerSim.turboBoostBar,
+            skyColorHex: skyCol,
+            isNight: isNightTrack,
+            dt,
+          });
+          // Subtle head pitch/surge/lean under braking, acceleration & cornering
+          const surge = -camLongAccelSmooth * 0.0045 * motionScale;
+          const squatY = -camLongAccelSmooth * 0.0022 * motionScale;
+          const leanX = -camLatAccelSmooth * 0.0045 * motionScale;
+          _vec3A.set(
+            playerSim.x + fwdX * (0.18 + surge) + rightX * leanX,
+            playerSim.y + carHeight * 0.85 + squatY,
+            playerSim.z + fwdZ * (0.18 + surge) + rightZ * leanX,
+          );
+          _vec3B.set(
+            playerSim.x + fwdX * 26 + rightX * leanX * 4,
+            playerSim.y + carHeight * 0.72 + squatY * 14,
+            playerSim.z + fwdZ * 26 + rightZ * leanX * 4,
+          );
+          if (prevCamMode !== camMode) {
+            camPos.copy(_vec3A);
+            camTarget.copy(_vec3B);
+          } else {
+            camPos.lerp(_vec3A, 1 - Math.exp(-26 * camSens * dt));
+            camTarget.lerp(_vec3B, 1 - Math.exp(-24 * camSens * dt));
+          }
+          targetFov = baseCameraFov + Math.min(7.5, speedKmhCam * 0.032) * motionScale;
+        } else if (camMode === 'hood') {
+          cockpitGroup.visible = false;
+          const surge = -camLongAccelSmooth * 0.006 * motionScale;
+          const hoodDist = Math.max(0.85, carLength * 0.28);
+          _vec3A.set(
+            playerSim.x + fwdX * (hoodDist + surge),
+            playerSim.y + carHeight * 0.72 - camLongAccelSmooth * 0.002 * motionScale,
+            playerSim.z + fwdZ * (hoodDist + surge),
+          );
+          _vec3B.set(
+            playerSim.x + fwdX * 28,
+            playerSim.y + carHeight * 0.50 - camLongAccelSmooth * 0.018 * motionScale,
+            playerSim.z + fwdZ * 28,
+          );
+          if (prevCamMode !== camMode) {
+            camPos.copy(_vec3A);
+            camTarget.copy(_vec3B);
+          } else {
+            camPos.lerp(_vec3A, 1 - Math.exp(-28 * camSens * dt));
+            camTarget.lerp(_vec3B, 1 - Math.exp(-24 * camSens * dt));
+          }
+          targetFov = baseCameraFov + 3 + Math.min(9, speedKmhCam * 0.04) * motionScale;
         } else {
           cockpitGroup.visible = false;
           if (camMode === 'top') {
             _vec3A.set(playerSim.x - fwdX * 4, playerSim.y + 38, playerSim.z - fwdZ * 4);
             _vec3B.set(playerSim.x + fwdX * 8, playerSim.y, playerSim.z + fwdZ * 8);
           } else if (camMode === 'far') {
-            _vec3A.set(playerSim.x - fwdX * 15.5, playerSim.y + 6.8, playerSim.z - fwdZ * 15.5);
+            const distKick = camLongAccelSmooth * 0.055 * motionScale;
+            _vec3A.set(playerSim.x - fwdX * (15.5 + distKick), playerSim.y + 6.8, playerSim.z - fwdZ * (15.5 + distKick));
             _vec3B.set(playerSim.x + fwdX * 10, playerSim.y + 1.4, playerSim.z + fwdZ * 10);
+            targetFov = baseCameraFov + Math.min(7, speedKmhCam * 0.028) * motionScale;
           } else {
             const velLen = Math.hypot(playerSim.vx, playerSim.vz);
             const lookDirX = velLen > 4 ? fwdX * 0.78 + (playerSim.vx / velLen) * 0.22 : fwdX;
             const lookDirZ = velLen > 4 ? fwdZ * 0.78 + (playerSim.vz / velLen) * 0.22 : fwdZ;
-            _vec3A.set(playerSim.x - lookDirX * 8.4, playerSim.y + 3.4, playerSim.z - lookDirZ * 8.4);
-            _vec3B.set(playerSim.x + fwdX * 9, playerSim.y + 1.25, playerSim.z + fwdZ * 9);
+            const distKick = Math.max(-0.9, Math.min(1.1, camLongAccelSmooth * 0.048)) * motionScale;
+            const latShift = Math.max(-0.6, Math.min(0.6, -camLatAccelSmooth * 0.025)) * motionScale;
+            _vec3A.set(
+              playerSim.x - lookDirX * (8.4 + distKick) + rightX * latShift,
+              playerSim.y + 3.4 - camLongAccelSmooth * 0.008 * motionScale,
+              playerSim.z - lookDirZ * (8.4 + distKick) + rightZ * latShift,
+            );
+            _vec3B.set(
+              playerSim.x + fwdX * 9,
+              playerSim.y + 1.25 - camLongAccelSmooth * 0.014 * motionScale,
+              playerSim.z + fwdZ * 9,
+            );
+            targetFov = baseCameraFov + Math.min(9.5, speedKmhCam * 0.042 + (playerSim.nitroActive ? 4.5 : 0)) * motionScale;
           }
-          const dampK = (camMode === 'top' ? 10 : 12) * camSens;
-          camPos.lerp(_vec3A, 1 - Math.exp(-dampK * dt));
-          camTarget.lerp(_vec3B, 1 - Math.exp(-15 * camSens * dt));
+          if (prevCamMode !== camMode && prevCamMode !== null) {
+            camPos.copy(_vec3A);
+            camTarget.copy(_vec3B);
+          } else {
+            const dampK = (camMode === 'top' ? 10 : 12) * camSens;
+            camPos.lerp(_vec3A, 1 - Math.exp(-dampK * dt));
+            camTarget.lerp(_vec3B, 1 - Math.exp(-15 * camSens * dt));
+          }
+        }
+        if (introCutsceneSec <= 0 && !isPhotoActive && !isReplayActive) prevCamMode = camMode;
+
+        if (Math.abs(camera.fov - targetFov) > 0.04) {
+          camera.fov += (targetFov - camera.fov) * (1 - Math.exp(-7 * dt));
+          camera.updateProjectionMatrix();
         }
 
-        const shake = playerSim.cameraTrauma * playerSim.cameraTrauma * 0.45;
-        camera.position.set(
-          camPos.x + (Math.random() - 0.5) * shake,
-          camPos.y + (Math.random() - 0.5) * shake,
-          camPos.z + (Math.random() - 0.5) * shake,
-        );
-        camera.lookAt(camTarget);
+        if (!isPhotoActive && !isReplayActive) {
+          const shake = playerSim.cameraTrauma * playerSim.cameraTrauma * 0.45;
+          camera.position.set(
+            camPos.x + (Math.random() - 0.5) * shake,
+            camPos.y + (Math.random() - 0.5) * shake,
+            camPos.z + (Math.random() - 0.5) * shake,
+          );
+          camera.lookAt(camTarget);
+          // Subtle lateral horizon lean during cornering on first/hood/chase views
+          if (introCutsceneSec <= 0 && camMode !== 'top' && motionScale > 0.01) {
+            const maxRoll = camMode === 'first' ? 0.024 : camMode === 'hood' ? 0.018 : 0.028;
+            camera.rotateZ(Math.max(-maxRoll, Math.min(maxRoll, -camLatAccelSmooth * 0.0014 * motionScale)));
+          }
+        }
 
         keyLight.position.set(playerSim.x + 55, playerSim.y + 85, playerSim.z + 40);
         keyLight.target.position.set(playerSim.x, playerSim.y, playerSim.z);
@@ -2684,6 +3170,9 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       disposed = true;
       cancelAnimationFrame(frameId);
       clearTimeout(frameId);
+      rainGeo.dispose();
+      rainMat.dispose();
+      audio.setRainIntensity(0);
       resizeObs.disconnect();
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
@@ -2696,6 +3185,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       renderer.domElement.removeEventListener('wheel', onOrbitWheel);
       renderer.domElement.removeEventListener('webglcontextlost', onContextLost);
       renderer.domElement.removeEventListener('webglcontextrestored', onContextRestored);
+      cockpitBundle.dispose();
       audio.dispose();
       disposeWorldGroup();
       disposeGarageBgRigs();

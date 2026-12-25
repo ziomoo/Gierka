@@ -1339,6 +1339,21 @@ export function buildTrackEnvironment(
   );
   skyDome.position.set(centerX, isSunset ? -18 : 0, centerZ);
   group.userData.skyDome = skyDome;
+  group.userData.skyMat = skyMat;
+  group.userData.baseSkyUniforms = {
+    zenith: skyMat.uniforms.uZenithColor.value.clone(),
+    mid: skyMat.uniforms.uMidColor.value.clone(),
+    horizon: skyMat.uniforms.uHorizonColor.value.clone(),
+    ground: skyMat.uniforms.uGroundColor.value.clone(),
+    sun: skyMat.uniforms.uSunColor.value.clone(),
+    cloudLit: skyMat.uniforms.uCloudLitColor.value.clone(),
+    cloudShade: skyMat.uniforms.uCloudShadeColor.value.clone(),
+    cloudDensity: skyMat.uniforms.uCloudDensity.value as number,
+    cloudSpeed: skyMat.uniforms.uCloudSpeed.value as number,
+    starIntensity: skyMat.uniforms.uStarIntensity.value as number,
+    cityGlow: skyMat.uniforms.uCityGlowIntensity.value as number,
+    sunHalo: skyMat.uniforms.uSunHaloStrength.value as number,
+  };
   group.add(skyDome);
 
   // Two-layer atmospheric distant mountain / skyline silhouettes on EVERY outdoor map
@@ -1479,6 +1494,9 @@ export function buildTrackEnvironment(
       roughness: track.isElevatedZelbet ? 0.78 : 0.78,
       metalness: 0.09,
     });
+    group.userData.roadMat = roadMat;
+    group.userData.baseRoadRoughness = roadMat.roughness;
+    group.userData.baseRoadMetalness = roadMat.metalness;
     const skirtThickness = track.isElevatedZelbet ? 2.6 : 0;
     const roadGeo = createRoadGeometry(spline, skirtThickness, 0);
     const roadMesh = new THREE.Mesh(roadGeo, roadMat);
@@ -1558,6 +1576,7 @@ export function buildTrackEnvironment(
         polygonOffsetFactor: -2,
         polygonOffsetUnits: -2,
       });
+      group.userData.wetPuddleMat = wetMat;
       group.add(new THREE.Mesh(wetGeo, wetMat));
     }
   }
@@ -3205,6 +3224,9 @@ export function buildTrackEnvironment(
       polygonOffsetFactor: -1,
       polygonOffsetUnits: -1,
     });
+    group.userData.roadMat = lotMat;
+    group.userData.baseRoadRoughness = lotMat.roughness;
+    group.userData.baseRoadMetalness = lotMat.metalness;
     const lotFloor = new THREE.Mesh(new THREE.PlaneGeometry(lotW, lotD), lotMat);
     lotFloor.rotation.x = -Math.PI / 2;
     lotFloor.position.set(lotCX, 0.04, lotCZ);

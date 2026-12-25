@@ -249,6 +249,68 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </div>
 
               <div>
+                <div className="flex justify-between text-xs text-[#cbd5e1] mb-1">
+                  <span>Intensywność ruchu kamery (G-force)</span>
+                  <span className="font-mono-tech text-[#38bdf8] tabular-nums">
+                    {Math.round((settings.cameraMotionIntensity ?? 1.0) * 100)}%
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={150}
+                  step={5}
+                  value={Math.round((settings.cameraMotionIntensity ?? 1.0) * 100)}
+                  onChange={(e) => onUpdateSettings({ cameraMotionIntensity: Number(e.target.value) / 100 })}
+                  className="w-full accent-[#38bdf8]"
+                />
+              </div>
+
+              <div className="pt-1 space-y-2 border-t border-white/10">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs text-[#cbd5e1]">Efekty pogodowe (deszcz / mgła)</span>
+                  <button
+                    type="button"
+                    onClick={() => onUpdateSettings({ weatherEnabled: settings.weatherEnabled === false })}
+                    className={`px-2.5 py-1 rounded-md text-[11px] font-bold uppercase cursor-pointer border ${
+                      settings.weatherEnabled !== false
+                        ? 'bg-[#38bdf8]/20 border-[#38bdf8] text-[#7dd3fc]'
+                        : 'bg-[#1f2633] border-white/10 text-[#94a3b8]'
+                    }`}
+                  >
+                    {settings.weatherEnabled !== false ? 'WŁ.' : 'WYŁ.'}
+                  </button>
+                </div>
+                {settings.weatherEnabled !== false && (
+                  <div className="grid grid-cols-3 gap-1">
+                    {(
+                      [
+                        { id: 'auto', label: 'Auto' },
+                        { id: 'clear', label: 'Słońce' },
+                        { id: 'rain', label: 'Deszcz' },
+                        { id: 'fog', label: 'Mgła' },
+                        { id: 'sunset', label: 'Zachód' },
+                        { id: 'night', label: 'Noc' },
+                      ] as const
+                    ).map((w) => (
+                      <button
+                        key={w.id}
+                        type="button"
+                        onClick={() => onUpdateSettings({ weatherMode: w.id })}
+                        className={`px-2 py-1 rounded-md text-[11px] font-semibold cursor-pointer border transition-colors ${
+                          (settings.weatherMode ?? 'auto') === w.id
+                            ? 'bg-[#f59e0b]/25 border-[#f59e0b] text-[#fde68a]'
+                            : 'bg-[#1b212d] border-white/10 text-[#cbd5e1] hover:border-white/25'
+                        }`}
+                      >
+                        {w.label}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div>
                 <div className="text-xs text-[#cbd5e1] mb-1.5">Jakość grafiki i cieni</div>
                 <div className="grid grid-cols-3 gap-1.5">
                   {(

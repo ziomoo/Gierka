@@ -109,8 +109,8 @@ const TrackPreviewSvg: React.FC<{
       viewBox={`0 0 ${view} ${view}`}
       className={
         large
-          ? 'w-full h-24 sm:h-28 rounded-xl bg-[#090d14] border border-white/10'
-          : 'w-11 h-11 shrink-0 rounded-lg bg-[#0b0f16] border border-white/8'
+          ? 'w-full h-28 sm:h-32 rounded-xl bg-[#090d14] border border-white/10'
+          : 'w-14 h-12 shrink-0 rounded-lg bg-[#0b0f16] border border-white/8'
       }
       aria-hidden="true"
     >
@@ -451,7 +451,7 @@ export const MainHub: React.FC<MainHubProps> = ({
         {/* Left Panel (~33% narrower than before, collapsible to the left) */}
         <section
           data-testid="hub-tracks-panel"
-          className={`pointer-events-auto w-full md:w-[292px] lg:w-[296px] xl:w-[312px] shrink-0 zelbet-panel rounded-2xl overflow-hidden max-h-[58vh] lg:max-h-[66vh] flex flex-col zelbet-drawer-left ${
+          className={`pointer-events-auto w-full md:w-[314px] lg:w-[324px] xl:w-[342px] shrink-0 zelbet-panel rounded-2xl overflow-hidden max-h-[58vh] lg:max-h-[66vh] flex flex-col zelbet-drawer-left ${
             tracksCollapsed ? 'md:absolute md:left-0 md:bottom-1 zelbet-drawer-closed hidden md:flex' : 'zelbet-drawer-open anim-enter-left'
           }`}
         >
@@ -958,20 +958,25 @@ export const MainHub: React.FC<MainHubProps> = ({
           {/* Pre-race Track Preview with Hard Corner Markers */}
           {!isDriftAcademy && (
             <div className="bg-[#0e131d] border border-white/10 rounded-xl p-2.5 space-y-1.5" data-testid="hub-track-preview">
-              <div className="flex items-center justify-between gap-2 text-[10px]">
-                <span className="font-bold uppercase tracking-wider text-[#cbd5e1] truncate">
-                  Podgląd: {activeTrack.name}
-                </span>
-                <span className="font-mono-tech text-[#94a3b8] shrink-0">
-                  {selectedCornerMarkers.filter((c) => c.severity === 'hard').length > 0 && (
-                    <span className="text-[#f87171] mr-1.5">
-                      ● {selectedCornerMarkers.filter((c) => c.severity === 'hard').length} ostre
-                    </span>
-                  )}
-                  <span className="text-[#fbbf24]">
-                    ● {selectedCornerMarkers.filter((c) => c.severity === 'medium').length} średnie
+              <div className="space-y-0.5">
+                <div className="text-[10.5px] font-bold uppercase tracking-wider text-[#f8fafc] leading-snug">
+                  {activeTrack.name}
+                </div>
+                <div className="flex items-center justify-between gap-2 text-[10px] font-mono-tech text-[#94a3b8]">
+                  <span>
+                    {activeTrack.lengthLabel.split('(')[0].trim()} · {activeTrack.eventType === 'drift' ? 'Drift' : 'Wyścig'}
                   </span>
-                </span>
+                  <span className="shrink-0">
+                    {selectedCornerMarkers.filter((c) => c.severity === 'hard').length > 0 && (
+                      <span className="text-[#f87171] mr-1.5">
+                        ● {selectedCornerMarkers.filter((c) => c.severity === 'hard').length} ostre
+                      </span>
+                    )}
+                    <span className="text-[#fbbf24]">
+                      ● {selectedCornerMarkers.filter((c) => c.severity === 'medium').length} średnie
+                    </span>
+                  </span>
+                </div>
               </div>
               <TrackPreviewSvg
                 points={activeTrack.controlPoints}

@@ -89,8 +89,10 @@ export interface V7VehicleRig {
   updateWheels: (dt: number, speedMs: number, steerAngleRad: number) => void;
   setLod: (useLod1: boolean) => void;
   setBraking: (braking: boolean) => void;
+  setHeadlights: (intensity: number) => void;
   setExteriorVisible: (visible: boolean) => void;
   setPaint: (paintHex?: string, rimHex?: string) => void;
+  setDamage: (level: number) => void;
   getWheelDiagnostics: () => {
     ready: boolean;
     activeLod: 0 | 1;
@@ -237,11 +239,13 @@ function cloneMaterialsOnModel(root: THREE.Object3D): {
   paintMats: THREE.MeshStandardMaterial[];
   rimMats: THREE.MeshStandardMaterial[];
   tailLampMats: THREE.MeshStandardMaterial[];
+  headLampMats: THREE.MeshStandardMaterial[];
   ownedMats: THREE.Material[];
 } {
   const paintMats: THREE.MeshStandardMaterial[] = [];
   const rimMats: THREE.MeshStandardMaterial[] = [];
   const tailLampMats: THREE.MeshStandardMaterial[] = [];
+  const headLampMats: THREE.MeshStandardMaterial[] = [];
   const ownedMats: THREE.Material[] = [];
   const clonedCache = new Map<THREE.Material, THREE.Material>();
 
@@ -255,21 +259,41 @@ function cloneMaterialsOnModel(root: THREE.Object3D): {
     const lower = (cloned.name || '').toLowerCase();
     if (cloned instanceof THREE.MeshStandardMaterial) {
       if (lower.includes('body paint')) {
-        cloned.envMapIntensity = Math.max(cloned.envMapIntensity ?? 1, 1.15);
+        cloned.roughness = Math.min(cloned.roughness ?? 0.32, 0.28);
+        cloned.metalness = Math.max(cloned.metalness ?? 0.35, 0.42);
+        cloned.envMapIntensity = 1.15;
         paintMats.push(cloned);
-      } else if (lower.includes('machined alloy')) {
-        cloned.envMapIntensity = Math.max(cloned.envMapIntensity ?? 1, 1.1);
+      } else if (lower.includes('machined alloy') || lower.includes('rim') || lower.includes('alloy')) {
+        cloned.roughness = Math.min(cloned.roughness ?? 0.28, 0.26);
+        cloned.metalness = Math.max(cloned.metalness ?? 0.72, 0.8);
+        cloned.envMapIntensity = 1.12;
         rimMats.push(cloned);
-      } else if (lower.includes('tail lamp')) {
+      } else if (lower.includes('tire') || lower.includes('tyre') || lower.includes('rubber')) {
+        cloned.roughness = Math.max(cloned.roughness ?? 0.82, 0.88);
+        cloned.metalness = Math.min(cloned.metalness ?? 0.08, 0.05);
+        cloned.envMapIntensity = 0.32;
+      } else if (lower.includes('tail lamp') || lower.includes('brake')) {
         if (cloned.emissive.getHex() === 0x000000) {
           cloned.emissive.setHex(0xef4444);
         }
-        cloned.emissiveIntensity = 0.7;
+        cloned.emissiveIntensity = 0.65;
         tailLampMats.push(cloned);
-      } else if (lower.includes('tinted glazing')) {
-        cloned.envMapIntensity = Math.max(cloned.envMapIntensity ?? 1, 1.25);
+      } else if (
+        lower.includes('head lamp') ||
+        lower.includes('headlight') ||
+        lower.includes('front lamp') ||
+        lower.includes('drl')
+      ) {
+        if (cloned.emissive.getHex() === 0x000000) {
+          cloned.emissive.setHex(0xfff7dc);
+        }
+        cloned.emissiveIntensity = 0.35;
+        headLampMats.push(cloned);
+      } else if (lower.includes('tinted glazing') || lower.includes('glass') || lower.includes('window')) {
+        cloned.roughness = Math.min(cloned.roughness ?? 0.1, 0.08);
+        cloned.envMapIntensity = 1.3;
       } else {
-        cloned.envMapIntensity = Math.max(cloned.envMapIntensity ?? 1, 0.9);
+        cloned.envMapIntensity = Math.min(cloned.envMapIntensity ?? 0.85, 0.88);
       }
     }
     return cloned;
@@ -285,7 +309,7 @@ function cloneMaterialsOnModel(root: THREE.Object3D): {
     }
   });
 
-  return { paintMats, rimMats, tailLampMats, ownedMats };
+  return { paintMats, rimMats, tailLampMats, headLampMats, ownedMats };
 }
 
 function makeExhaustFlames(
@@ -347,6 +371,7 @@ function prepareWrappedModel(
   paintMats: THREE.MeshStandardMaterial[];
   rimMats: THREE.MeshStandardMaterial[];
   tailLampMats: THREE.MeshStandardMaterial[];
+  headLampMats: THREE.MeshStandardMaterial[];
   ownedMats: THREE.Material[];
   boxMinX: number;
   boxWidth: number;
@@ -365,7 +390,7 @@ function prepareWrappedModel(
     if (/^(Steer|Axle)_(F|R|R2)(L|R)$/.test(n.name)) wheelCount += 1;
   });
 
-  const { paintMats, rimMats, tailLampMats, ownedMats } = cloneMaterialsOnModel(model);
+  const { paintMats, rimMats, tailLampMats, headLampMats, ownedMats } = cloneMaterialsOnModel(model);
 
   let ghostMat: THREE.MeshBasicMaterial | null = null;
   if (isGhost) {
@@ -435,6 +460,7 @@ function prepareWrappedModel(
     paintMats,
     rimMats,
     tailLampMats,
+    headLampMats,
     ownedMats,
     boxMinX,
     boxWidth,
@@ -515,6 +541,7 @@ export function createV7VehicleRig(carId: CarId, options: V7BuildOptions): V7Veh
   let exteriorVisible = true;
   let desiredLod: 0 | 1 = forceLod0 ? 0 : 0;
   let braking = false;
+  let headlightLevel = 0.35;
   let paintHex = customLivery?.paintColor || customPaintHex || '';
   let rimHex = customLivery?.rimColor || '';
   let lastSteerRad = 0;
@@ -540,9 +567,27 @@ export function createV7VehicleRig(carId: CarId, options: V7BuildOptions): V7Veh
 
   const applySlotBraking = (slot: ReturnType<typeof prepareWrappedModel> | null) => {
     if (!slot || isGhost) return;
-    const targetIntensity = braking ? 3.2 : 0.7;
+    const baseTail = headlightLevel > 0.9 ? 1.15 : 0.65;
+    const targetIntensity = braking ? 3.0 : baseTail;
     for (const m of slot.tailLampMats) {
       m.emissiveIntensity = targetIntensity;
+    }
+  };
+
+  const applySlotHeadlights = (slot: ReturnType<typeof prepareWrappedModel> | null) => {
+    if (!slot || isGhost) return;
+    for (const m of slot.headLampMats) {
+      m.emissiveIntensity = headlightLevel;
+    }
+  };
+  let damageLevel = 0;
+  const applySlotDamage = (slot: typeof lod0Slot) => {
+    if (!slot) return;
+    const scuff = Math.max(0, Math.min(1, damageLevel));
+    for (const mat of slot.paintMats) {
+      mat.roughness = 0.28 + scuff * 0.34;
+      mat.metalness = Math.max(0.18, 0.42 - scuff * 0.18);
+      mat.envMapIntensity = Math.max(0.55, 1.15 - scuff * 0.42);
     }
   };
 
@@ -595,6 +640,15 @@ export function createV7VehicleRig(carId: CarId, options: V7BuildOptions): V7Veh
       applySlotBraking(lod0Slot);
       applySlotBraking(lod1Slot);
     },
+    setHeadlights(intensity: number) {
+      const clamped = Math.max(0, Math.min(3.5, intensity));
+      if (Math.abs(headlightLevel - clamped) < 0.04) return;
+      headlightLevel = clamped;
+      applySlotHeadlights(lod0Slot);
+      applySlotHeadlights(lod1Slot);
+      applySlotBraking(lod0Slot);
+      applySlotBraking(lod1Slot);
+    },
     setExteriorVisible(visible: boolean) {
       if (exteriorVisible === visible) return;
       exteriorVisible = visible;
@@ -606,6 +660,13 @@ export function createV7VehicleRig(carId: CarId, options: V7BuildOptions): V7Veh
       if (nextRimHex !== undefined) rimHex = nextRimHex;
       applySlotPaint(lod0Slot);
       applySlotPaint(lod1Slot);
+    },
+    setDamage(level: number) {
+      const clamped = Math.max(0, Math.min(1, level));
+      if (Math.abs(damageLevel - clamped) < 0.02) return;
+      damageLevel = clamped;
+      applySlotDamage(lod0Slot);
+      applySlotDamage(lod1Slot);
     },
     getWheelDiagnostics() {
       const slot = rig.activeLod === 1 && lod1Slot ? lod1Slot : lod0Slot;
@@ -680,6 +741,7 @@ export function createV7VehicleRig(carId: CarId, options: V7BuildOptions): V7Veh
           if (disposed) return;
           lod1Slot = prepareWrappedModel(tpl1, carId, rideHeightDrop, disableShadows, isGhost);
           applySlotPaint(lod1Slot);
+          applySlotHeadlights(lod1Slot);
           applySlotBraking(lod1Slot);
           bodyGroup.add(lod1Slot.wrapper);
           attachFlamesOnce(lod1Slot.boxMinX, lod1Slot.boxWidth);
@@ -701,6 +763,7 @@ export function createV7VehicleRig(carId: CarId, options: V7BuildOptions): V7Veh
 
       lod0Slot = prepareWrappedModel(tpl0, carId, rideHeightDrop, disableShadows, isGhost);
       applySlotPaint(lod0Slot);
+      applySlotHeadlights(lod0Slot);
       applySlotBraking(lod0Slot);
       bodyGroup.add(lod0Slot.wrapper);
       attachFlamesOnce(lod0Slot.boxMinX, lod0Slot.boxWidth);
@@ -717,6 +780,7 @@ export function createV7VehicleRig(carId: CarId, options: V7BuildOptions): V7Veh
           if (disposed) return;
           lod1Slot = prepareWrappedModel(tpl1, carId, rideHeightDrop, disableShadows, isGhost);
           applySlotPaint(lod1Slot);
+          applySlotHeadlights(lod1Slot);
           applySlotBraking(lod1Slot);
           bodyGroup.add(lod1Slot.wrapper);
           if (lastSteerRad !== 0) lod1Slot.controller.update(0.016, 0, lastSteerRad);

@@ -26,6 +26,8 @@ import {
   pickSpatialCandidate,
 } from './gamepad';
 import { getLapRewardMultiplier, getTrackUnlockLevel, isTrackUnlockedForMode, RACE_LAP_OPTIONS } from './progress';
+import { getReplayDurationSec, MAX_REPLAY_FRAMES, pushReplayFrame, sampleReplayFrame } from './replay';
+import { getWeatherAtmosphere, resolveEffectiveWeather } from './weather';
 import {
   computeAdjustedRaceStandings,
   computeCarStats,
@@ -2602,3 +2604,132 @@ test('Garage background car selector respects owned cars in campaign, fills show
   assert.ok(liftSlot && liftSlot.y > 1.2, 'Lift car must be elevated above the floor on lift runways');
   assert.ok(pitSlot && pitSlot.y === 0, 'Service pit car must sit grounded at y = 0 straddling the channel');
 });
+
+test('Weather resolution, rain braking distance, honest AI pace cap, and settings normalization', () => {
+  const hel = TRACK_CATALOG.hel_lagoon;
+  const kato = TRACK_CATALOG.katowice_spodek;
+  const zelbet = TRACK_CATALOG.zelbet_master;
+
+  // Auto mode tracks native moods
+  assert.equal(resolveEffectiveWeather(hel, 'auto', true), 'clear');
+  assert.equal(resolveEffectiveWeather(kato, 'auto', true), 'night');
+  assert.equal(resolveEffectiveWeather(zelbet, 'auto', true), 'sunset');
+
+  // Disabling weather FX suppresses rain & fog back to clear while preserving explicit time-of-day
+  assert.equal(resolveEffectiveWeather(hel, 'rain', true), 'rain');
+  assert.equal(resolveEffectiveWeather(hel, 'rain', false), 'clear');
+  assert.equal(resolveEffectiveWeather(hel, 'fog', false), 'clear');
+  assert.equal(resolveEffectiveWeather(hel, 'night', false), 'night');
+
+  // Rain atmosphere enables headlights, wet asphalt sheen, and wetness factor
+  const rainAtmo = getWeatherAtmosphere(hel, 'rain', true, 1.0);
+  assert.equal(rainAtmo.rainWetness, 1.0);
+  assert.ok(rainAtmo.wetRoadRoughness < 0.35);
+  assert.ok(rainAtmo.wetRoadMetalness > 0.3);
+  assert.ok(rainAtmo.headlightIntensity >= 2.0);
+
+  // Braking distance on dry vs raining asphalt: rain must take longer to stop
+  const straightTrack = TRACK_CATALOG.pierzchaly_ring;
+  const spline = buildTrackSpline(straightTrack, 16);
+  const stats = computeCarStats('golf_5_gti', createEmptyBuild('FWD'), 'sandbox', DEFAULT_GIERKOWOZ_SANDBOX);
+  const runBrake = (wetness: number) => {
+    const car = createInitialVehicleState(spline, stats, 10, 0);
+    const s = spline.samples[10];
+    car.x = s.x;
+    car.y = s.y;
+    car.z = s.z;
+    car.heading = Math.atan2(s.tz, s.tx);
+    car.vx = Math.cos(car.heading) * 30;
+    car.vz = Math.sin(car.heading) * 30;
+    car.gear = 3;
+    for (let i = 0; i < 120; i++) {
+      stepVehiclePhysics(
+        car,
+        stats,
+        { ...emptyInputs, brake: 1 },
+        straightTrack,
+        spline,
+        'auto',
+        'race',
+        FIXED_PHYSICS_DT,
+        1 + i * FIXED_PHYSICS_DT,
+        false,
+        wetness,
+      );
+    }
+    return Math.hypot(car.vx, car.vz);
+  };
+  const dryEndSpeed = runBrake(0);
+  const rainEndSpeed = runBrake(1);
+  assert.ok(rainEndSpeed > dryEndSpeed + 0.5, `Expected slower braking in rain (rain=${rainEndSpeed.toFixed(2)} m/s > dry=${dryEndSpeed.toFixed(2)} m/s)`);
+
+  // Honest AI: even on max difficulty and far behind player, rival never rubberbands faster than basePace * skillFactor
+  const rivals = createAiRivals(spline, 6, ['T1'], getRivalCarPoolForDifficulty(6, 'golf_5_gti'));
+  const fastBot = { ...rivals[0], speedMs: 0 };
+  for (let i = 0; i < 600; i++) {
+    stepAiRival(fastBot, spline, straightTrack, 3.0, FIXED_PHYSICS_DT, i * FIXED_PHYSICS_DT, false);
+  }
+  assert.ok(
+    fastBot.speedMs <= fastBot.basePaceMs * fastBot.skillFactor + 0.25,
+    `Trailing AI bot must never rubberband past base pace (got ${fastBot.speedMs.toFixed(2)} > ${(fastBot.basePaceMs * fastBot.skillFactor).toFixed(2)})`,
+  );
+
+  // Settings normalization clamps cameraMotionIntensity & sanitizes weatherMode
+  const normA = normalizeSettings({
+    ...createInitialProgress().settings,
+    cameraMotionIntensity: 5.0,
+    weatherMode: 'invalid_mode' as unknown as 'auto',
+    weatherEnabled: false,
+  });
+  assert.equal(normA.cameraMotionIntensity, 1.5);
+  assert.equal(normA.weatherMode, 'auto');
+  assert.equal(normA.weatherEnabled, false);
+});
+
+test('Race replay buffer caps frames, computes duration, and smoothly interpolates pose', () => {
+  const frames: Array<{ t: number; x: number; y: number; z: number; h: number; p: number; r: number; steer: number; speedMs: number; braking: boolean }> = [];
+  for (let i = 0; i < MAX_REPLAY_FRAMES + 25; i++) {
+    pushReplayFrame(frames, {
+      t: i * 0.05,
+      x: i,
+      y: 0,
+      z: 0,
+      h: i * 0.01,
+      p: 0,
+      r: 0,
+      steer: 0.1,
+      speedMs: 20,
+      braking: i % 10 === 0,
+    });
+  }
+  assert.equal(frames.length, MAX_REPLAY_FRAMES);
+  assert.ok(Math.abs(getReplayDurationSec(frames) - (MAX_REPLAY_FRAMES - 1) * 0.05) < 0.001);
+
+  const mid = sampleReplayFrame(frames, 0.025);
+  assert.ok(mid !== null);
+  assert.ok(Math.abs(mid.x - (frames[0].x + 0.5)) < 0.01);
+});
+
+test('AI rivals receive distinct driving styles and shift laterally to avoid blocking cars ahead', () => {
+  const track = TRACK_CATALOG.pierzchaly_ring;
+  const spline = buildTrackSpline(track, 16);
+  const rivals = createAiRivals(spline, 4, ['A', 'B', 'C', 'D', 'E', 'F', 'G'], getRivalCarPoolForDifficulty(4, 'golf_5_gti'));
+  const styles = new Set(rivals.map((r) => r.drivingStyle));
+  assert.equal(styles.size, 3, 'Expected all 3 AI styles (smooth, late_braker, aggressive) assigned across grid');
+
+  const bot = { ...rivals[0], lateralTarget: 0, overtakeOffset: 0, speedMs: 18 };
+  const s = spline.samples[bot.sampleIndex];
+  const blocker = {
+    x: s.x + s.tx * 8 + s.rx * 0.4,
+    z: s.z + s.tz * 8 + s.rz * 0.4,
+    speedMs: 8,
+  };
+  for (let i = 0; i < 40; i++) {
+    stepAiRival(bot, spline, track, 0.5, FIXED_PHYSICS_DT, 1 + i * FIXED_PHYSICS_DT, false, 0, [blocker]);
+  }
+  assert.ok(
+    Math.abs(bot.overtakeOffset ?? 0) > 0.4,
+    `Expected AI rival to shift laterally to overtake/avoid blocker (offset=${(bot.overtakeOffset ?? 0).toFixed(2)})`,
+  );
+});
+

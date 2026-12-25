@@ -16,6 +16,7 @@ import { GamepadBrand, getGamepadBrandLabel, getGamepadGlyphs } from './game/gam
 import { useGamepadNavigation } from './game/useGamepadNavigation';
 import { useIsMobileDevice } from './game/mobileDetect';
 import { MultiplayerClient, MpConnectionStatus } from './game/multiplayer';
+import { ReplayCameraMode } from './game/replay';
 import { evaluateCompletedObjectives } from './game/objectives';
 import { computeCarStats } from './game/physics';
 import {
@@ -58,7 +59,7 @@ import {
   XpPerkId,
 } from './game/types';
 
-const CAMERA_CYCLE: CameraMode[] = ['third', 'first', 'top', 'far'];
+const CAMERA_CYCLE: CameraMode[] = ['third', 'hood', 'first', 'top', 'far'];
 
 const INITIAL_TELEMETRY: LiveTelemetry = {
   carId: 'fiat_126p',
@@ -189,6 +190,11 @@ export default function App() {
 
   const [telemetry, setTelemetry] = useState<LiveTelemetry>(INITIAL_TELEMETRY);
   const [runResult, setRunResult] = useState<RunResultSnapshot | null>(null);
+  const [photoMode, setPhotoMode] = useState<boolean>(false);
+  const [replayActive, setReplayActive] = useState<boolean>(false);
+  const [replayCameraMode, setReplayCameraMode] = useState<ReplayCameraMode>('chase');
+  const [replayDurationSec, setReplayDurationSec] = useState<number>(0);
+  const [ghostVisible, setGhostVisible] = useState<boolean>(true);
   const [gamepadStatus, setGamepadStatus] = useState<{ connected: boolean; brand: GamepadBrand; name: string }>({
     connected: false,
     brand: 'generic',
@@ -212,6 +218,25 @@ export default function App() {
   useEffect(() => {
     saveProgress(progress);
   }, [progress]);
+
+  // [O] toggles Photo Mode during active driving (P stays bound to Pause)
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.code === 'KeyO' && screen === 'playing' && !replayActive) {
+        const tag = (e.target as HTMLElement | null)?.tagName;
+        if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+        e.preventDefault();
+        setPhotoMode((prev) => !prev);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [screen, replayActive]);
+
+  useEffect(() => {
+    if (screen !== 'playing' && photoMode) setPhotoMode(false);
+    if (screen !== 'gameover' && replayActive) setReplayActive(false);
+  }, [screen, photoMode, replayActive]);
 
   // Connect WebSocket client lazily when multiplayer modal opens or while in a room
   useEffect(() => {
@@ -963,6 +988,11 @@ export default function App() {
         recoverTriggerNonce={recoverTriggerNonce}
         resetDrillNonce={resetDrillNonce}
         skipIntroNonce={skipIntroNonce}
+        photoMode={photoMode}
+        replayActive={replayActive}
+        replayCameraMode={replayCameraMode}
+        ghostVisible={ghostVisible}
+        onReplayReady={setReplayDurationSec}
         touchInputRef={touchInputRef}
         multiplayerSession={
           mpRaceActive && mpRoom
@@ -1188,7 +1218,7 @@ export default function App() {
       )}
 
       {/* ACTIVE GAMEPLAY HUD */}
-      {screen === 'playing' && (
+      {screen === 'playing' && !photoMode && (
         <GaugesHUD
           telemetry={telemetry}
           trackId={mode === 'drift_tutorial' ? 'drift_academy' : selectedTrack}
@@ -1218,7 +1248,64 @@ export default function App() {
           onResetDrill={() => setResetDrillNonce((n) => n + 1)}
           onSkipIntro={() => setSkipIntroNonce((n) => n + 1)}
           onExitTrainingOrDrill={() => setScreen('hub')}
+          hasSavedGhost={Boolean(progress.ghostRuns?.[selectedTrack]?.frames?.length)}
+          ghostVisible={ghostVisible}
+          onToggleGhost={() => setGhostVisible((v) => !v)}
+          onEnterPhotoMode={() => setPhotoMode(true)}
         />
+      )}
+
+      {/* PHOTO MODE MINIMAL OVERLAY */}
+      {screen === 'playing' && photoMode && (
+        <div className="fixed inset-x-0 bottom-5 z-40 flex justify-center px-4 pointer-events-none">
+          <div className="pointer-events-auto zelbet-panel rounded-xl px-4 py-2.5 flex flex-wrap items-center gap-3 text-xs text-[#e2e8f0]">
+            <span className="font-display font-bold uppercase tracking-wider text-[#f59e0b]">Tryb foto</span>
+            <span className="text-[#94a3b8]">Przeciągnij / strzałki: obrót · Kółko: zoom</span>
+            <button
+              type="button"
+              onClick={() => setPhotoMode(false)}
+              className="px-3 py-1 rounded-lg bg-[#f59e0b] hover:bg-[#fbbf24] text-[#0b0e14] font-display font-bold uppercase text-[11px] cursor-pointer"
+            >
+              Wyjdź [O]
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* CINEMATIC REPLAY CONTROLS */}
+      {screen === 'gameover' && replayActive && (
+        <div className="fixed inset-x-0 bottom-6 z-50 flex justify-center px-4 pointer-events-none">
+          <div className="pointer-events-auto zelbet-panel rounded-xl px-4 py-2.5 flex flex-wrap items-center gap-2 text-xs">
+            <span className="font-display font-bold uppercase tracking-wider text-[#f59e0b] mr-1">
+              Powtórka ({replayDurationSec.toFixed(0)}s)
+            </span>
+            {([
+              ['chase', 'Za autem'],
+              ['trackside', 'Przy torze'],
+              ['orbit', 'Orbita'],
+            ] as const).map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                onClick={() => setReplayCameraMode(id)}
+                className={`px-2.5 py-1 rounded-lg font-display font-bold uppercase text-[11px] cursor-pointer ${
+                  replayCameraMode === id
+                    ? 'bg-[#38bdf8] text-[#0b0e14]'
+                    : 'bg-[#1a202c] hover:bg-[#252d3d] text-[#cbd5e1]'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+            <button
+              type="button"
+              onClick={() => setReplayActive(false)}
+              className="ml-1 px-3 py-1 rounded-lg bg-[#f59e0b] hover:bg-[#fbbf24] text-[#0b0e14] font-display font-bold uppercase text-[11px] cursor-pointer"
+            >
+              Zakończ powtórkę
+            </button>
+          </div>
+        </div>
       )}
 
       {/* PAUSE MODAL */}
@@ -1326,7 +1413,7 @@ export default function App() {
       )}
 
       {/* RESULTS / GAME OVER MODAL */}
-      {screen === 'gameover' && runResult && (
+      {screen === 'gameover' && !replayActive && runResult && (
         <div
           role="dialog"
           aria-modal="true"
@@ -1487,6 +1574,17 @@ export default function App() {
                 <div className="bg-[#282112] border border-[#f59e0b] p-3 rounded-lg text-center text-xs font-bold text-[#fbbf24]">
                   AWANS! Osiągnąłeś Poziom {runResult.newLevel} — masz nowy Punkt Rozwoju XP do wydania!
                 </div>
+              )}
+
+              {replayDurationSec >= 1.5 && (
+                <button
+                  type="button"
+                  data-testid="results-replay-btn"
+                  onClick={() => setReplayActive(true)}
+                  className="w-full py-2.5 rounded-lg bg-[#112432] hover:bg-[#183347] border border-[#38bdf8]/55 text-[#7dd3fc] font-display font-bold text-xs uppercase tracking-wider cursor-pointer"
+                >
+                  Powtórka wyścigu ({replayDurationSec.toFixed(0)}s · kamery filmowe)
+                </button>
               )}
 
               <div className="flex flex-col sm:flex-row gap-3">

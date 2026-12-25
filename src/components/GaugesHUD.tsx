@@ -51,10 +51,15 @@ interface GaugesHUDProps {
   onResetDrill?: () => void;
   onSkipIntro?: () => void;
   onExitTrainingOrDrill?: () => void;
+  hasSavedGhost?: boolean;
+  ghostVisible?: boolean;
+  onToggleGhost?: () => void;
+  onEnterPhotoMode?: () => void;
 }
 
 const CAMERA_LABELS: Record<CameraMode, string> = {
   third: '3. Osoba',
+  hood: 'Maska',
   first: '1. Osoba (Kokpit)',
   top: 'Z góry',
   far: 'Z daleka z tyłu',
@@ -86,6 +91,10 @@ export const GaugesHUD: React.FC<GaugesHUDProps> = ({
   onResetDrill,
   onSkipIntro,
   onExitTrainingOrDrill,
+  hasSavedGhost = false,
+  ghostVisible = true,
+  onToggleGhost,
+  onEnterPhotoMode,
 }) => {
   const track = TRACK_CATALOG[trackId];
   const isDriftEvent = track.eventType === 'drift';
@@ -502,10 +511,10 @@ export const GaugesHUD: React.FC<GaugesHUDProps> = ({
       data-testid="hud-minimap"
       className={`${
         showTouchControls
-          ? 'w-[56px] sm:w-[70px] p-1'
+          ? 'w-[76px] sm:w-[92px] p-1'
           : compactDesktop
-            ? 'w-[74px] md:w-[92px] xl:w-[106px] p-1 md:p-1.5'
-            : 'w-28 md:w-32 p-1.5'
+            ? 'w-[104px] md:w-[128px] xl:w-[144px] p-1.5'
+            : 'w-36 md:w-44 p-2'
       } rounded-xl zelbet-panel-soft relative flex flex-col gap-1 shrink-0`}
     >
       <svg viewBox="0 0 112 112" className="w-full aspect-square">
@@ -885,11 +894,11 @@ export const GaugesHUD: React.FC<GaugesHUDProps> = ({
             >
               <RotateCcw className="w-3.5 h-3.5 shrink-0" />
               <span className="hidden md:inline-flex items-center gap-1">
-                Wróć na tor{' '}
+                <span>Wróć<span className="hidden 2xl:inline"> na tor</span></span>
                 {usePad ? (
-                  <span className="hidden xl:inline-flex"><ControllerGlyph label={gp.recover} brand={padBrand} /></span>
+                  <span className="hidden 2xl:inline-flex"><ControllerGlyph label={gp.recover} brand={padBrand} /></span>
                 ) : (
-                  <span className="hidden xl:inline">[{formatKeyCode(keys.recover)}]</span>
+                  <span className="hidden 2xl:inline">[{formatKeyCode(keys.recover)}]</span>
                 )}
               </span>
             </button>
@@ -917,6 +926,42 @@ export const GaugesHUD: React.FC<GaugesHUDProps> = ({
                   )
                 )}
               </span>
+            </button>
+          )}
+
+          {mode === 'training' && hasSavedGhost && onToggleGhost && (
+            <button
+              type="button"
+              tabIndex={-1}
+              data-testid="hud-ghost-toggle"
+              onClick={(e) => {
+                e.currentTarget.blur();
+                onToggleGhost();
+              }}
+              className={`px-2 py-1.5 rounded-lg text-[11px] font-semibold cursor-pointer whitespace-nowrap transition-colors ${
+                ghostVisible
+                  ? 'bg-[#122620] hover:bg-[#19332b] border border-[#22c55e]/45 text-[#86efac]'
+                  : 'bg-[#161c27] hover:bg-[#222b3b] text-[#94a3b8]'
+              }`}
+              title="Pokaż lub ukryj Ducha najlepszego przejazdu"
+            >
+              Duch: {ghostVisible ? 'WŁ.' : 'WYŁ.'}
+            </button>
+          )}
+
+          {onEnterPhotoMode && (
+            <button
+              type="button"
+              tabIndex={-1}
+              data-testid="hud-photo-mode-btn"
+              onClick={(e) => {
+                e.currentTarget.blur();
+                onEnterPhotoMode();
+              }}
+              className="px-2 py-1.5 rounded-lg bg-[#121721] hover:bg-[#1c2332] text-[11px] font-semibold text-[#e2e8f0] cursor-pointer whitespace-nowrap transition-colors"
+              title="Tryb fotograficzny [O]"
+            >
+              Foto<span className="hidden 2xl:inline"> [O]</span>
             </button>
           )}
 
@@ -1167,23 +1212,23 @@ export const GaugesHUD: React.FC<GaugesHUDProps> = ({
             </div>
           )}
 
-          {/* Dynamic Upcoming Turn Banner + Suggested Speed (Training OR when dynamicRacingLine is ON) */}
-          {(mode === 'training' || (settings.dynamicRacingLine && telemetry.trainingTurnHint && !isDriftEvent)) &&
+          {/* Dynamic Upcoming Turn Banner + Suggested Speed */}
+          {(mode === 'training' || (telemetry.trainingTurnHint && !isDriftEvent)) &&
             (telemetry.trainingTurnHint || telemetry.ghostDeltaSec !== null || telemetry.sectorSplits) && (
               <div
                 data-testid="hud-training-guide"
-                className={`flex flex-col items-center gap-1 zelbet-panel-soft px-3.5 py-1.5 rounded-xl border ${
+                className={`flex flex-col items-center gap-1 zelbet-panel-soft px-4 py-2 rounded-xl border-2 ${
                   (telemetry.upcomingTurnUrgency ?? 0) >= 0.72
-                    ? 'border-[#ef4444]/85 bg-[#2a1014]/92'
+                    ? 'border-[#ef4444]/90 bg-[#2a1014]/94'
                     : (telemetry.upcomingTurnUrgency ?? 0) >= 0.35
-                      ? 'border-[#f59e0b]/80 bg-[#261a0c]/92'
-                      : 'border-[#38bdf8]/65'
+                      ? 'border-[#f59e0b]/85 bg-[#261a0c]/94'
+                      : 'border-[#38bdf8]/75'
                 }`}
               >
-                <div className="flex items-center gap-2.5">
+                <div className="flex items-center gap-3">
                   {telemetry.upcomingTurnDir === 'left' ? (
                     <CornerUpLeft
-                      className={`w-4 h-4 shrink-0 ${
+                      className={`w-6 h-6 shrink-0 ${
                         (telemetry.upcomingTurnUrgency ?? 0) >= 0.72
                           ? 'text-[#f87171]'
                           : (telemetry.upcomingTurnUrgency ?? 0) >= 0.35
@@ -1193,7 +1238,7 @@ export const GaugesHUD: React.FC<GaugesHUDProps> = ({
                     />
                   ) : telemetry.upcomingTurnDir === 'right' ? (
                     <CornerUpRight
-                      className={`w-4 h-4 shrink-0 ${
+                      className={`w-6 h-6 shrink-0 ${
                         (telemetry.upcomingTurnUrgency ?? 0) >= 0.72
                           ? 'text-[#f87171]'
                           : (telemetry.upcomingTurnUrgency ?? 0) >= 0.35
@@ -1202,9 +1247,9 @@ export const GaugesHUD: React.FC<GaugesHUDProps> = ({
                       }`}
                     />
                   ) : (
-                    <Compass className="w-4 h-4 text-[#38bdf8] shrink-0" />
+                    <Compass className="w-5 h-5 text-[#38bdf8] shrink-0" />
                   )}
-                  <div className="text-[11px] sm:text-xs font-semibold text-[#e2e8f0]">
+                  <div className="text-xs sm:text-sm font-bold text-[#f1f5f9]">
                     {telemetry.trainingTurnHint || 'Linia wyścigowa'}
                     {telemetry.trainingSuggestedSpeedKmh ? (
                       <span

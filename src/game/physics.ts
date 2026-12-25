@@ -194,6 +194,8 @@ export interface AiRivalSim {
   accelMs2?: number;
   cornerGripFactor?: number;
   difficulty?: number;
+  drivingStyle?: 'smooth' | 'late_braker' | 'aggressive';
+  overtakeOffset?: number;
 }
 
 export function getBarrierSegmentCount(spline: TrackSpline): number {
@@ -794,6 +796,7 @@ export function stepVehiclePhysics(
   dt: number,
   elapsedRaceSec: number,
   countdownActive: boolean,
+  rainWetness = 0,
 ): StepPhysicsResult {
   const events: StepPhysicsResult['events'] = [];
   const brokenBarrierEvents: BrokenBarrierEvent[] = [];
@@ -1069,11 +1072,15 @@ export function stepVehiclePhysics(
   const fzNomRear = totalWeightN * (1 - stats.frontWeightDist) * 0.5;
 
   // Per-wheel surface mu averaged cleanly per axle (with offroad_specialist XP perk boost on wet/off-road)
+  const clampedWet = Math.max(0, Math.min(1, rainWetness));
   const offroadBonus = stats.offroadGripMult ?? 1.0;
   const effMu = (surf: SurfaceType) => {
     const base = SURFACE_MU[surf];
-    if (surf === 'dry_asphalt' || surf === 'zelbet') return base;
-    return Math.min(0.98, base * offroadBonus);
+    if (surf === 'dry_asphalt' || surf === 'zelbet') {
+      return clampedWet > 0 ? base * (1 - 0.30 * clampedWet) : base;
+    }
+    const wetAdj = surf === 'wet_asphalt' && clampedWet > 0 ? 1 - 0.12 * clampedWet : 1.0;
+    return Math.min(0.98, base * wetAdj * offroadBonus);
   };
   const muSurfaceFrontAxle = (effMu(state.wheelSurfaces[0]) + effMu(state.wheelSurfaces[1])) * 0.5;
   const muSurfaceRearAxle = (effMu(state.wheelSurfaces[2]) + effMu(state.wheelSurfaces[3])) * 0.5;
@@ -2502,6 +2509,8 @@ export function createAiRivals(
       accelMs2: carAccelMs2,
       cornerGripFactor,
       difficulty: d,
+      drivingStyle: (['smooth', 'late_braker', 'aggressive'] as const)[i % 3],
+      overtakeOffset: 0,
     });
   }
 
@@ -2568,16 +2577,56 @@ export function stepAiRival(
   dt: number,
   elapsedRaceSec: number,
   countdownActive: boolean,
+  rainWetness = 0,
+  otherCars?: Array<{ id?: string; x: number; z: number; speedMs?: number }>,
 ): void {
   if (countdownActive || rival.finished || rival.eliminated) return;
 
+  const style = rival.drivingStyle ?? 'smooth';
   const n = spline.samples.length;
-  const lookAheadIdx = (rival.sampleIndex + 7) % n;
-  const targetSample = spline.samples[lookAheadIdx];
-  const furtherSample = spline.samples[(rival.sampleIndex + 16) % n];
+  const curSample = spline.samples[rival.sampleIndex];
+  const fwdX = Math.cos(rival.heading);
+  const fwdZ = Math.sin(rival.heading);
+  const rightX = -fwdZ;
+  const rightZ = fwdX;
 
-  const tx = targetSample.x + targetSample.rx * rival.lateralTarget;
-  const tz = targetSample.z + targetSample.rz * rival.lateralTarget;
+  // Dynamic overtaking & collision avoidance against nearby cars ahead
+  let avoidShift = 0;
+  let aheadSlowCapMs = Infinity;
+  if (otherCars && otherCars.length > 0 && !track.isElevatedZelbet) {
+    for (let i = 0; i < otherCars.length; i++) {
+      const other = otherCars[i];
+      if (other.id && other.id === rival.id) continue;
+      const dxO = other.x - rival.x;
+      const dzO = other.z - rival.z;
+      const distSq = dxO * dxO + dzO * dzO;
+      if (distSq > 19 * 19 || distSq < 0.01) continue;
+      const longDist = dxO * fwdX + dzO * fwdZ;
+      if (longDist < 0.8 || longDist > 18.5) continue;
+      const latDist = dxO * rightX + dzO * rightZ;
+      if (Math.abs(latDist) < 3.1) {
+        const pushDir = latDist >= 0 ? -1 : 1;
+        const urgency = 1 - longDist / 18.5;
+        avoidShift += pushDir * (style === 'aggressive' ? 4.4 : 3.6) * urgency;
+        // If very close directly behind a slower car, modulate throttle cleanly instead of ramming
+        if (longDist < 7.5 && Math.abs(latDist) < 1.85 && typeof other.speedMs === 'number') {
+          aheadSlowCapMs = Math.min(aheadSlowCapMs, Math.max(4, other.speedMs + 1.2));
+        }
+      }
+    }
+  }
+  const maxSafeLat = Math.max(1.2, spline.halfWidth - 2.3);
+  const desiredOvertake = Math.max(-maxSafeLat, Math.min(maxSafeLat, rival.lateralTarget + avoidShift));
+  const curOffset = rival.overtakeOffset ?? rival.lateralTarget;
+  const offsetLerp = 1 - Math.exp(-(style === 'aggressive' ? 3.8 : 2.6) * dt);
+  rival.overtakeOffset = curOffset + (desiredOvertake - curOffset) * offsetLerp;
+
+  const lookAheadIdx = (rival.sampleIndex + (style === 'smooth' ? 8 : style === 'late_braker' ? 6 : 7)) % n;
+  const targetSample = spline.samples[lookAheadIdx];
+  const furtherSample = spline.samples[(rival.sampleIndex + (style === 'late_braker' ? 13 : 16)) % n];
+
+  const tx = targetSample.x + targetSample.rx * rival.overtakeOffset;
+  const tz = targetSample.z + targetSample.rz * rival.overtakeOffset;
 
   const dx = tx - rival.x;
   const dz = tz - rival.z;
@@ -2587,18 +2636,21 @@ export function stepAiRival(
   while (diff > Math.PI) diff -= Math.PI * 2;
   while (diff < -Math.PI) diff += Math.PI * 2;
 
-  rival.heading += Math.max(-2.6 * dt, Math.min(2.6 * dt, diff * 4.5 * dt));
+  const steerRate = style === 'aggressive' ? 2.95 : style === 'late_braker' ? 2.75 : 2.45;
+  rival.heading += Math.max(-steerRate * dt, Math.min(steerRate * dt, diff * (style === 'smooth' ? 4.2 : 4.8) * dt));
 
-  const curSample = spline.samples[rival.sampleIndex];
   const dot = curSample.tx * furtherSample.tx + curSample.tz * furtherSample.tz;
-  const gripBonus = Math.min(1.12, Math.max(0.86, (rival.cornerGripFactor ?? 1.0) * 0.92));
-  const cornerSlowdown = Math.max(0.52, Math.min(1.0, ((dot + 0.35) / 1.2) * gripBonus));
+  const styleGripBias = style === 'late_braker' ? 1.03 : style === 'smooth' ? 0.99 : 1.01;
+  const gripBonus = Math.min(1.12, Math.max(0.86, (rival.cornerGripFactor ?? 1.0) * 0.92 * styleGripBias));
+  const rainCornerScale = 1 - Math.max(0, Math.min(1, rainWetness)) * 0.12;
+  const cornerSlowdown = Math.max(0.46, Math.min(1.0, ((dot + 0.35) / 1.2) * gripBonus * rainCornerScale));
 
   const gap = playerProgress - rival.totalProgress;
   const d = rival.difficulty ?? 4;
-  const minRb = d <= 2 ? 0.78 : d <= 4 ? 0.85 : 0.9;
-  const maxRb = d <= 2 ? 0.92 : d <= 4 ? 0.99 : 1.08;
-  const rubberBand = Math.max(minRb, Math.min(maxRb, 1 + gap * (d <= 2 ? 0.1 : d <= 4 ? 0.18 : 0.24)));
+  // Honest racing AI: NEVER artificially boost trailing bots faster than their natural pace!
+  // Only allow gentle easing on very easy difficulties if a bot is far ahead of a struggling player.
+  const minRb = d <= 2 ? 0.8 : d <= 4 ? 0.88 : 0.96;
+  const rubberBand = gap < -0.08 ? Math.max(minRb, Math.min(1.0, 1 + gap * (d <= 2 ? 0.28 : 0.14))) : 1.0;
 
   // Check current track boundaries for realistic bot off-track slowdown & time penalties
   const preInfo = findClosestOnTrack(spline, rival.x, rival.z, track.isElevatedZelbet, rival.sampleIndex);
@@ -2619,7 +2671,8 @@ export function stepAiRival(
   }
 
   const rawTarget = rival.basePaceMs * cornerSlowdown * rubberBand * rival.skillFactor * offTrackMult;
-  const targetSpeed = rival.maxSpeedMs ? Math.min(rival.maxSpeedMs * offTrackMult, rawTarget) : rawTarget;
+  const baseTargetSpeed = rival.maxSpeedMs ? Math.min(rival.maxSpeedMs * offTrackMult, rawTarget) : rawTarget;
+  const targetSpeed = Math.min(baseTargetSpeed, aheadSlowCapMs);
 
   const maxAccel = rival.accelMs2 ?? 12.0;
   const maxBrake = Math.max(10.0, maxAccel * 1.45);

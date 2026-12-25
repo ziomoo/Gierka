@@ -70,7 +70,7 @@ export type EventType = 'race' | 'drift';
 export type BuildPresetType = 'race' | 'drift';
 export type Drivetrain = 'FWD' | 'RWD' | 'AWD';
 export type TransmissionMode = 'auto' | 'manual';
-export type CameraMode = 'third' | 'first' | 'top' | 'far';
+export type CameraMode = 'third' | 'hood' | 'first' | 'top' | 'far';
 export type AppScreen = 'title' | 'hub' | 'playing' | 'paused' | 'gameover';
 
 export type SurfaceType =
@@ -84,6 +84,7 @@ export type SurfaceType =
 
 export type GraphicsQuality = 'low' | 'medium' | 'high';
 export type TouchSteerStyle = 'buttons' | 'slider';
+export type WeatherMode = 'auto' | 'clear' | 'rain' | 'fog' | 'sunset' | 'night';
 
 export type RebindAction =
   | 'throttle'
@@ -105,6 +106,7 @@ export interface GameSettings {
   sfxVolume: number;
   steeringSensitivity: number;
   cameraSensitivity: number;
+  cameraMotionIntensity?: number;
   graphicsQuality: GraphicsQuality;
   touchButtonScale: number;
   touchOpacity: number;
@@ -120,6 +122,8 @@ export interface GameSettings {
   bloomEnabled: boolean;
   bloomStrength: number;
   volumetricLightEnabled: boolean;
+  weatherEnabled?: boolean;
+  weatherMode?: WeatherMode;
   keyBindings: Record<RebindAction, string>;
 }
 
